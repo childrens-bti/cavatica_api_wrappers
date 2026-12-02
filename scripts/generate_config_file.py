@@ -42,6 +42,9 @@ EXP_STRAT_WF_MAP = {
     "RNA-seq": [
         "kfdrc_RNAseq_workflow",
     ],
+    "WGS": ["sentieon_alignment_wf"],
+    "WXS": ["sentieon_alignment_wf"],
+    "Targeted Sequencing": ["sentieon_alignment_wf"],
 }
 
 FRAGMENTED_RNA_LIBRARY_VALUES = {"rpfs", "fragmented"}
