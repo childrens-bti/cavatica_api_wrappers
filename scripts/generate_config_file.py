@@ -42,6 +42,9 @@ EXP_STRAT_WF_MAP = {
     "RNA-seq": [
         "kfdrc_RNAseq_workflow",
     ],
+    "WGS": ["sentieon_alignment_wf"],
+    "WXS": ["sentieon_alignment_wf"],
+    "Targeted Sequencing": ["sentieon_alignment_wf"],
 }
 
 FRAGMENTED_RNA_LIBRARY_VALUES = {"rpfs", "fragmented"}
@@ -82,18 +85,15 @@ def values(rows, column):
 def blank_rows(rows, column):
     """Return manifest row numbers whose value for column is blank or missing."""
     return [
-        index + 2
-        for index, row in enumerate(rows)
-        if not row.get(column, "").strip()
+        index + 2 for index, row in enumerate(rows) if not row.get(column, "").strip()
     ]
 
 
 def is_cram(row):
     """Return whether a manifest row describes a CRAM file."""
-    return (
-        row.get("file_format", "").strip().casefold() == "cram"
-        or row.get("file_name", "").strip().casefold().endswith(".cram")
-    )
+    return row.get("file_format", "").strip().casefold() == "cram" or row.get(
+        "file_name", ""
+    ).strip().casefold().endswith(".cram")
 
 
 def validate_cram_reference(rows, cram_reference=None):
@@ -116,7 +116,9 @@ def validate_cram_reference(rows, cram_reference=None):
         for _, row in cram_rows
         if (value := row.get("cram_reference", "").strip())
     }
-    mismatched_references = manifest_references - {cram_reference} if cram_reference else set()
+    mismatched_references = (
+        manifest_references - {cram_reference} if cram_reference else set()
+    )
     if mismatched_references:
         raise click.ClickException(
             f"--cram-reference {cram_reference!r} does not match the manifest "
@@ -244,7 +246,7 @@ def build_config(rows, app_id, cram_reference=None):
     # set pdx to false until we can correct the logic
     # and develop support for pdx samples in the rest
     # of the harmonization automations.
-    #pdx = infer_pdx(rows)
+    # pdx = infer_pdx(rows)
     pdx = False
     app_name = app_id.split("/")[2]
     experimental_strategy = validate_experimental_strategy(rows, app_name)
@@ -259,13 +261,25 @@ def build_config(rows, app_id, cram_reference=None):
         "experimental_strategy": experimental_strategy,
         "organism": organism,
     }
-    if organism != "Homo sapiens":
+    if organism != "Homo sapiens" and experimental_strategy == "rna-seq":
         config |= {
             **STANDARD_REFERENCES[organism],
             "run_t1k": False,
             "run_rmats": False,
             "run_fusions": False,
         }
+    # set up alignment cohort level options
+    if app_name == "sentieon_alignment_wf":
+        config |= {
+            "run_gvcf_processing": False,
+            "t1k_abnormal_unmap_flag": True,
+            "run_wgs_metrics": True,
+            "run_agg_metrics": True,
+            "run_hs_metrics": False,
+        }
+        if experimental_strategy in ["wxs", "targeted sequencing"]:
+            config["run_wgs_metrics"] =  False
+            config["run_hs_metrics"] = True
     cram_reference = validate_cram_reference(rows, cram_reference)
     if cram_reference:
         config["cram_reference"] = cram_reference
