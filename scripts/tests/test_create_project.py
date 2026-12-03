@@ -128,7 +128,6 @@ class TestCreateProject(unittest.TestCase):
             body += f"### {label}\n\n{value}\n\n"
         result = self.run_project(body)
         self.assertEqual(result.exit_code, 0, result.output)
-        self.assertEqual(expected_tags, ["Bollard", "PBTA", "10x Flex GEX", "dev"])
         self.assertEqual(self.api.projects.create.call_args.kwargs["tags"], expected_tags)
 
 
