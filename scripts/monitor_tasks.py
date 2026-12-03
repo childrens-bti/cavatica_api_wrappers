@@ -5,10 +5,12 @@ import json
 import click
 from pathlib import Path
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 from sevenbridges import Api
 from helper_functions import helper_functions as hf
 
 CONTEXT_SETTINGS = dict(help_option_names=["-h", "--help"])
+EASTERN = ZoneInfo("America/New_York")
 
 
 def notify(title, text):
@@ -41,9 +43,14 @@ def report_tasks(profile):
     projects = []
 
     now = datetime.now(timezone.utc)
+    now_local = now.astimezone(EASTERN)
 
-    if 9 <= datetime.now().hour < 18:
+    # Select the lookback window in Eastern time; compare task times in UTC.
+    if 9 <= now_local.hour < 18:
         ended_from = now - timedelta(hours=1)
+    elif now_local.weekday() == 0 and now_local.hour < 9:
+        # Include weekend tasks in the Monday morning report.
+        ended_from = now - timedelta(hours=72)
     else:
         ended_from = now - timedelta(hours=24)
 
@@ -78,7 +85,7 @@ def report_tasks(profile):
     home = Path.home()
     report_path = home / "task_report.json"
     report = {
-        "timestamp": datetime.now().isoformat(timespec="seconds"),
+        "timestamp": now.isoformat(timespec="seconds"),
         "completed_task_count": len(completed_tasks),
         "failed_task_count": len(failed_tasks),
         "projects": projects,

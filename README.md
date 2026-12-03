@@ -420,6 +420,10 @@ See [Launching draft tasks](#launching-draft-tasks) for the current options and 
 
 Use `monitor_tasks.py` to report recently finished tasks (completed/failed), send a macOS notification, and write a JSON summary to `~/task_report.json`.
 
+Lookback windows use Eastern time (`America/New_York`), including daylight saving
+time: one hour from 9 AM until 6 PM, 72 hours on Monday before 9 AM to include weekend
+tasks, and 24 hours otherwise. Query times and the JSON report timestamp use UTC.
+
 To make the notification persistent, open "System Settings", open "Notifications", scroll down to "Script Editor", and change the "Alert Style" radio button to "Persistent".
 
 ### Run Manually
@@ -447,6 +451,8 @@ crontab -e
 ```cron
 0 8-17 * * 1-5 cd /path/to/cavatica_api_wrappers && /path/to/conda run -n my_env python scripts/monitor_tasks.py --profile cavatica >> /tmp/monitor_tasks.log 2>&1
 ```
+
+Use a cron host configured for Eastern time to match the reporting windows.
 
 Replace `/path/to/cavatica_api_wrappers` with the full path of this repo.
 Replace `/path/to/conda` with the output from `whereis conda`.
