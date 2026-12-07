@@ -126,5 +126,21 @@ class TestPrepareManifest(unittest.TestCase):
             )))
 
 
+class TestBaidFromFileName(unittest.TestCase):
+    def test_long_read_style_names(self):
+        task = "0123abcd-4567-89ab-cdef-0123456789ab"
+        cases = {
+            f"itt-1001_{task}.BA_ABCDEFGH.web_summary.html": "BA_ABCDEFGH",
+            f"itt-1001_{task}.BA_ABCDEFGH.vdj_t_clonotypes.csv": "BA_ABCDEFGH",
+            f"SR009023_{task}.BA_04XR33G7.flnc.IsoSeqX_bc02_5p--IsoSeqX_3p.merged.bam": "BA_04XR33G7",
+            f"BA_12345678_{task}_web_summary.html": "BA_12345678",
+            f"itt-1001_{task}.multi_config.csv": None,
+        }
+        for name, baid in cases.items():
+            with self.subTest(name=name):
+                match = script.BAID_RE.search(name)
+                self.assertEqual(match.group(1) if match else None, baid)
+
+
 if __name__ == "__main__":
     unittest.main()

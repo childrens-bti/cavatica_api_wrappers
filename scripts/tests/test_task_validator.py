@@ -261,6 +261,17 @@ class TestTaskValidator(unittest.TestCase):
         self.assertIn("Matched 0 of 1 options rows.", result.output)
         self.assertNotIn("Missing BAID", result.output)
 
+    def test_count_task_matches_on_bioassay_id_input(self):
+        # cellranger_count: output_basename is the project ID; the BAID is in bioassay_id.
+        result, _, _, _ = self.invoke(
+            f"Bioassay_ID\n{BAID_A}\n{BAID_B}\n",
+            {"a": input_task("itt-1001", bioassay_id=BAID_A),
+             "b": input_task("itt-1001", bioassay_id=BAID_B)},
+            options=f"output_basename\tbioassay_id\nitt-1001\t{BAID_A}\nitt-1001\t{BAID_B}\n",
+        )
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertIn("2 BAIDs matched", result.output)
+
     def test_flex_pool_task_matches_on_samples_input(self):
         # cellranger_multi Flex pool: output_basename is the pool ID; the BAIDs are
         # in samples, both in the options row and in the task's inputs.

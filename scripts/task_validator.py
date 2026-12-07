@@ -11,10 +11,11 @@ from helper_functions.manifest_io import load_input
 
 CONTEXT_SETTINGS = dict(help_option_names=["-h", "--help"])
 BAID_RE = re.compile(r"(?<![A-Za-z0-9])(BA_[A-Za-z0-9]{8})(?![A-Za-z0-9])")
-# Task inputs that list a task's BAIDs when output_basename doesn't hold them
-# all, e.g. cellranger_multi: samples (BA_X=BC001, one per sample in a Flex pool)
-# and libraries (gex:PREFIX=BA_X, one per library in a CITE-seq/VDJ run).
-BAID_INPUTS = ("samples", "libraries")
+# Task inputs that hold a task's BAIDs when output_basename doesn't (e.g.
+# cellranger-cwl, whose output_basename is the data-modeling project ID):
+# bioassay_id (cellranger_count), samples (BA_X=BC001, one per sample in a Flex
+# pool) and libraries (gex:PREFIX=BA_X, one per library in a CITE-seq/VDJ run).
+BAID_INPUTS = ("bioassay_id", "samples", "libraries")
 
 
 def runtime_failure(exc):
@@ -118,7 +119,7 @@ def read_options_rows(options_file, demo=False):
 
 
 def task_input_baids(task):
-    """BAIDs in a task's samples/libraries inputs (strings or lists of strings)."""
+    """BAIDs in a task's BAID_INPUTS (strings or lists of strings)."""
     inputs = getattr(task, "inputs", None) or {}
     baids = set()
     for name in BAID_INPUTS:
@@ -154,7 +155,7 @@ def task_input_baids(task):
 @click.option(
     "--options_file",
     required=True,
-    help="Workflow options main-branch URL with BAIDs in output_basename (or samples/libraries columns); local CSV/TSV files require --demo",
+    help="Workflow options main-branch URL with BAIDs in output_basename (or bioassay_id/samples/libraries columns); local CSV/TSV files require --demo",
 )
 @click.option(
     "--demo",
