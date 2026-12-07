@@ -276,6 +276,8 @@ Options:
 
 To add metadata to a file or list of files from a manifest, you will need a manifest file based on the templates found in the [manifest template repo](https://github.com/childrens-bti/manifest-template), the Cavatica project with files to add metadata to, and optionally a list of task ids that generated those files. The script will generate a metadata manifest that then must be manually uploaded to Cavatica to update the metadata.
 
+The script attaches one manifest row to each file by its Bioassay ID, so after dropping file-level columns (file name, size, hash, lane, read pair, etc.) each `Bioassay_ID` must have one row; otherwise it stops and writes the conflicting rows to `Bioassay_ID_multiple_rows.tsv`. For 10x single-cell strategies (`CITE-Seq`, `10x Flex GEX`, `scRNA-Seq`, `snRNA-Seq`, `scTCR-Seq`, `scBCR-Seq`), one Bioassay can have several libraries or probe barcodes - a CITE-seq GEX and ADT library, a Flex sample with several probe barcodes or with GEX and antibody, a V(D)J library entered once per chain. For these, library-level columns (`library_type`, `feature_type`, `chain_type`, `probe_barcode_id`, `library_selection`, `library_strand`, `library_construction`, `total_reads`, and the UMI, cell barcode and cDNA read structure columns) are merged into one row as their distinct values joined with `;` (e.g. `library_type` `ADT;GEX`). Any other difference still stops the script.
+
 ### Steps to Add Metadata
 1. Optionally create a file with task ids.
 1. Run script to generate the metadata manifest

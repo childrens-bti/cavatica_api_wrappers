@@ -1,0 +1,130 @@
+"""prepare_manifest(): one metadata row per Bioassay_ID, using synthetic manifests."""
+
+import os
+import sys
+import tempfile
+import unittest
+from io import StringIO
+from pathlib import Path
+
+import pandas as pd
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import add_metadata as script
+
+
+def manifest(text):
+    """Read a TSV the way add_metadata does."""
+    return pd.read_csv(StringIO(text), sep="\t", keep_default_na=False)
+
+
+def tsv(*rows):
+    return "\n".join("\t".join(map(str, row)) for row in rows) + "\n"
+
+
+HEADER = (
+    "Bioassay_ID", "participant_id", "experimental_strategy", "library_type",
+    "feature_type", "chain_type", "probe_barcode_id", "total_reads", "file_name",
+)
+
+
+class TestPrepareManifest(unittest.TestCase):
+    def setUp(self):
+        # prepare_manifest writes Bioassay_ID_multiple_rows.tsv to the working directory on failure
+        self._cwd = os.getcwd()
+        self._tmp = tempfile.TemporaryDirectory()
+        os.chdir(self._tmp.name)
+
+    def tearDown(self):
+        os.chdir(self._cwd)
+        self._tmp.cleanup()
+
+    def prepare(self, *rows):
+        return script.prepare_manifest(manifest(tsv(HEADER, *rows)))
+
+    def row(self, df, baid):
+        rows = df[df["Bioassay_ID"] == baid]
+        self.assertEqual(len(rows), 1, df)
+        return rows.iloc[0]
+
+    def test_one_row_per_bioassay_is_unchanged(self):
+        df = self.prepare(
+            ("BA_RNA00001", "P_1", "RNA-Seq", "", "", "", "", 1000, "a_R1.fastq.gz"),
+            ("BA_RNA00001", "P_1", "RNA-Seq", "", "", "", "", 1000, "a_R2.fastq.gz"),
+        )
+        row = self.row(df, "BA_RNA00001")
+        self.assertEqual(row["total_reads"], 1000)
+        self.assertNotIn("file_name", df.columns)
+
+    def test_cite_seq_gex_and_adt_merge_into_one_row(self):
+        df = self.prepare(
+            ("BA_CITE0001", "P_1", "CITE-Seq", "GEX", "gex", "", "", 900, "W1_GEX_R1.fastq.gz"),
+            ("BA_CITE0001", "P_1", "CITE-Seq", "ADT", "ab", "", "", 100, "W1_ADT_R1.fastq.gz"),
+        )
+        row = self.row(df, "BA_CITE0001")
+        self.assertEqual(row["library_type"], "ADT;GEX")
+        self.assertEqual(row["feature_type"], "ab;gex")
+        self.assertEqual(row["total_reads"], "100;900")
+
+    def test_flex_sample_barcodes_and_antibody_merge(self):
+        df = self.prepare(
+            ("BA_FLEX0001", "P_1", "10x Flex GEX", "GEX", "gex", "", "BC001", "", "POOL1_R1.fastq.gz"),
+            ("BA_FLEX0001", "P_1", "10x Flex GEX", "GEX", "gex", "", "BC002", "", "POOL1_R1.fastq.gz"),
+            ("BA_FLEX0001", "P_1", "10x Flex GEX", "ADT", "ab", "", "AB001", "", "POOL1_ADT_R1.fastq.gz"),
+            ("BA_FLEX0002", "P_2", "10x Flex GEX", "GEX", "gex", "", "BC003", "", "POOL1_R1.fastq.gz"),
+        )
+        row = self.row(df, "BA_FLEX0001")
+        self.assertEqual(row["probe_barcode_id"], "AB001;BC001;BC002")
+        self.assertEqual(row["library_type"], "ADT;GEX")
+        self.assertEqual(self.row(df, "BA_FLEX0002")["probe_barcode_id"], "BC003")
+
+    def test_vdj_chains_merge(self):
+        df = self.prepare(
+            ("BA_TCR00001", "P_1", "scTCR-Seq", "VDJ-T", "vdj", "TCRa", "", "", "W1_TCR_R1.fastq.gz"),
+            ("BA_TCR00001", "P_1", "scTCR-Seq", "VDJ-T", "vdj", "TCRb", "", "", "W1_TCR_R1.fastq.gz"),
+        )
+        self.assertEqual(self.row(df, "BA_TCR00001")["chain_type"], "TCRa;TCRb")
+
+    def test_single_cell_conflict_outside_library_columns_still_fails(self):
+        with self.assertRaisesRegex(ValueError, "BA_CITE0001"):
+            self.prepare(
+                ("BA_CITE0001", "P_1", "CITE-Seq", "GEX", "gex", "", "", "", "W1_GEX_R1.fastq.gz"),
+                ("BA_CITE0001", "P_2", "CITE-Seq", "ADT", "ab", "", "", "", "W1_ADT_R1.fastq.gz"),
+            )
+        self.assertTrue(Path("Bioassay_ID_multiple_rows.tsv").exists())
+
+    def test_other_strategies_still_fail_on_differing_library_columns(self):
+        with self.assertRaisesRegex(ValueError, "BA_RNA00001"):
+            self.prepare(
+                ("BA_RNA00001", "P_1", "RNA-Seq", "", "", "", "", 1000, "a_R1.fastq.gz"),
+                ("BA_RNA00001", "P_1", "RNA-Seq", "", "", "", "", 2000, "b_R1.fastq.gz"),
+            )
+
+    def test_mixed_manifest_merges_only_single_cell_rows(self):
+        df = self.prepare(
+            ("BA_RNA00001", "P_1", "RNA-Seq", "", "", "", "", 1000, "a_R1.fastq.gz"),
+            ("BA_CITE0001", "P_1", "CITE-Seq", "GEX", "gex", "", "", "", "W1_GEX_R1.fastq.gz"),
+            ("BA_CITE0001", "P_1", "CITE-Seq", "ADT", "ab", "", "", "", "W1_ADT_R1.fastq.gz"),
+        )
+        self.assertEqual(len(df), 2)
+        # total_reads is read as text here (the CITE rows leave it blank), as before this change
+        self.assertEqual(str(self.row(df, "BA_RNA00001")["total_reads"]), "1000")
+        self.assertEqual(self.row(df, "BA_CITE0001")["library_type"], "ADT;GEX")
+
+    def test_manifest_without_experimental_strategy_keeps_old_behaviour(self):
+        df = script.prepare_manifest(manifest(tsv(
+            ("Bioassay_ID", "library_type", "file_name"),
+            ("BA_X0000001", "GEX", "a_R1.fastq.gz"),
+            ("BA_X0000001", "GEX", "a_R2.fastq.gz"),
+        )))
+        self.assertEqual(len(df), 1)
+        with self.assertRaises(ValueError):
+            script.prepare_manifest(manifest(tsv(
+                ("Bioassay_ID", "library_type", "file_name"),
+                ("BA_X0000001", "GEX", "a_R1.fastq.gz"),
+                ("BA_X0000001", "ADT", "b_R1.fastq.gz"),
+            )))
+
+
+if __name__ == "__main__":
+    unittest.main()
