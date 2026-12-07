@@ -12,6 +12,99 @@ CONTEXT_SETTINGS = dict(help_option_names=["-h", "--help"])
 # regex for extracting baid from file name:
 BAID_RE = re.compile(r"(?<![A-Za-z0-9])(B[AS]_[A-Za-z0-9]{8})(?![A-Za-z0-9])")
 
+# columns related to file name and read info, not bioassay metadata
+UNNEEDED_COLS = [
+    "file_name",
+    "file_format",
+    "file_hash_type",
+    "file_size",
+    "file_hash_value",
+    "read_pair_number",
+    "lane_number",
+    "flow_cell_barcode",
+    "reference_genome",
+    "mean_coverage",
+    "project",
+    "adapter_sequencing",
+]
+
+# 10x single-cell strategies whose Bioassay can span several libraries or
+# probe barcodes, each with its own manifest rows: CITE-seq GEX + ADT, a Flex
+# sample with several probe barcodes or with GEX + ADT, a V(D)J library entered
+# once per chain. For these, library-level columns may differ within one
+# Bioassay_ID and are merged instead of failing the duplicate check.
+MULTI_LIBRARY_STRATEGIES = {
+    "CITE-Seq",
+    "10x Flex GEX",
+    "scRNA-Seq",
+    "snRNA-Seq",
+    "scTCR-Seq",
+    "scBCR-Seq",
+}
+LIBRARY_COLS = [
+    "library_type",
+    "feature_type",
+    "chain_type",
+    "probe_barcode_id",
+    "library_selection",
+    "library_strand",
+    "library_construction",
+    "total_reads",
+    "UMI_barcode_read",
+    "UMI_barcode_offset",
+    "UMI_barcode_size",
+    "cell_barcode_read",
+    "cell_barcode_offset",
+    "cell_barcode_size",
+    "cDNA_read",
+    "cDNA_read_offset",
+]
+
+
+def merge_values(values):
+    """The value if all rows agree, else the distinct non-empty values joined with ';' (sorted)."""
+    distinct = values.drop_duplicates()
+    if len(distinct) == 1:
+        return distinct.iloc[0]
+    return ";".join(sorted({str(v) for v in distinct if str(v) != ""}))
+
+
+def prepare_manifest(man_df):
+    """
+    One metadata row per Bioassay_ID.
+
+    Drops file-level columns and duplicate rows. For single-cell strategies
+    (MULTI_LIBRARY_STRATEGIES) the LIBRARY_COLS of a Bioassay's rows are merged
+    (e.g. library_type "ADT;GEX"). Raises ValueError, writing the rows to
+    Bioassay_ID_multiple_rows.tsv, if any Bioassay_ID still has several rows.
+    """
+    man_df = man_df.drop(UNNEEDED_COLS, errors="ignore", axis=1).drop_duplicates()
+
+    if "experimental_strategy" in man_df.columns:
+        multi = man_df["experimental_strategy"].isin(MULTI_LIBRARY_STRATEGIES)
+        merge_cols = [c for c in LIBRARY_COLS if c in man_df.columns]
+        if multi.any() and merge_cols:
+            sc = man_df[multi].copy()
+            merged = sc.groupby("Bioassay_ID", sort=False)[merge_cols].agg(merge_values)
+            for col in merge_cols:
+                sc[col] = sc["Bioassay_ID"].map(merged[col])
+            man_df = pd.concat([man_df[~multi], sc]).drop_duplicates()
+
+    # check manifest for Bioassay_IDs with multiple rows
+    duplicate_bioassay_rows = man_df[
+        man_df.duplicated(subset=["Bioassay_ID"], keep=False)
+    ].sort_values("Bioassay_ID")
+    if not duplicate_bioassay_rows.empty:
+        duplicate_bioassay_rows.to_csv(
+            "Bioassay_ID_multiple_rows.tsv", sep="\t", index=False
+        )
+        duplicate_ids = ", ".join(duplicate_bioassay_rows["Bioassay_ID"].unique())
+        raise ValueError(
+            "Manifest contains multiple metadata rows for Bioassay_ID(s): "
+            f"{duplicate_ids}. See Bioassay_ID_multiple_rows.tsv"
+        )
+    return man_df
+
 
 def get_task_files(task) -> list:
     """
@@ -85,36 +178,8 @@ def add_metadata(profile, project, task_file, manifest, output_file, debug):
     # read manifest file
     man_df = pd.read_csv(manifest, sep="\t", keep_default_na=False)
 
-    # strip some columns related to file name and read info
-    unneeded_cols = [
-        "file_name",
-        "file_format",
-        "file_hash_type",
-        "file_size",
-        "file_hash_value",
-        "read_pair_number",
-        "lane_number",
-        "flow_cell_barcode",
-        "reference_genome",
-        "mean_coverage",
-        "project",
-        "adapter_sequencing",
-    ]
-    man_df = man_df.drop(unneeded_cols, errors="ignore", axis=1).drop_duplicates()
-
-    # check manifest for Bioassay_IDs with multiple rows
-    duplicate_bioassay_rows = man_df[
-        man_df.duplicated(subset=["Bioassay_ID"], keep=False)
-    ].sort_values("Bioassay_ID")
-    if not duplicate_bioassay_rows.empty:
-        duplicate_bioassay_rows.to_csv(
-            "Bioassay_ID_multiple_rows.tsv", sep="\t", index=False
-        )
-        duplicate_ids = ", ".join(duplicate_bioassay_rows["Bioassay_ID"].unique())
-        raise ValueError(
-            "Manifest contains multiple metadata rows for Bioassay_ID(s): "
-            f"{duplicate_ids}. See Bioassay_ID_multiple_rows.tsv"
-        )
+    # one metadata row per Bioassay_ID (file columns dropped, library columns merged)
+    man_df = prepare_manifest(man_df)
 
     if debug:
         print(man_df.columns)

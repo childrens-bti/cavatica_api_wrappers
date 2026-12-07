@@ -11,6 +11,11 @@ from helper_functions.manifest_io import load_input
 
 CONTEXT_SETTINGS = dict(help_option_names=["-h", "--help"])
 BAID_RE = re.compile(r"(?<![A-Za-z0-9])(BA_[A-Za-z0-9]{8})(?![A-Za-z0-9])")
+# Task inputs that hold a task's BAIDs when output_basename doesn't (e.g.
+# cellranger-cwl, whose output_basename is the data-modeling project ID):
+# bioassay_id (cellranger_count), samples (BA_X=BC001, one per sample in a Flex
+# pool) and libraries (gex:PREFIX=BA_X, one per library in a CITE-seq/VDJ run).
+BAID_INPUTS = ("bioassay_id", "samples", "libraries")
 
 
 def runtime_failure(exc):
@@ -39,8 +44,11 @@ class ValidatorCommand(click.Command):
             runtime_failure(exc)
 
 
-def read_baid_rows(content, column_names, source, extract=False):
-    """Read one BAID set per input row, preserving repeated options rows."""
+def read_baid_rows(content, column_names, source, extract=False, extra_columns=()):
+    """Read one BAID set per input row, preserving repeated options rows.
+
+    With extract, BAIDs are also taken from any extra_columns present.
+    """
     with StringIO(content, newline="") as handle:
         header = handle.readline()
         handle.seek(0)
@@ -56,6 +64,10 @@ def read_baid_rows(content, column_names, source, extract=False):
             raise click.ClickException(
                 f"{source} must contain exactly one {expected} column"
             )
+        extra = [
+            column for column in (reader.fieldnames or [])
+            if column.strip().casefold() in extra_columns
+        ]
         baid_rows = []
         errors = []
         for row in reader:
@@ -66,11 +78,15 @@ def read_baid_rows(content, column_names, source, extract=False):
                 continue
             baid = row[columns[0]].strip()
             if extract:
-                matches = frozenset(BAID_RE.findall(baid))
+                matches = frozenset(BAID_RE.findall(baid)).union(
+                    *(BAID_RE.findall(row[column]) for column in extra)
+                )
                 if not matches:
+                    where = ", ".join(["output_basename", *extra])
                     errors.append(
                         f"{source} line {reader.line_num}: "
-                        f"output_basename contains no BAID: {baid!r}"
+                        + (f"output_basename contains no BAID: {baid!r}" if not extra
+                           else f"no BAID in {where}: {baid!r}")
                     )
                 else:
                     baid_rows.append(matches)
@@ -94,11 +110,28 @@ def read_manifest_baids(manifest, demo=False):
 
 
 def read_options_rows(options_file, demo=False):
-    """Count complete BAID sets extracted from each options output basename."""
+    """Count complete BAID sets from each options row's output_basename and BAID inputs."""
     return Counter(read_baid_rows(
         load_input(options_file, demo=demo, option="--options_file"),
         {"output_basename"}, "Options file", extract=True,
+        extra_columns=set(BAID_INPUTS),
     ))
+
+
+def task_input_baids(task):
+    """BAIDs in a task's BAID_INPUTS (strings or lists of strings)."""
+    inputs = getattr(task, "inputs", None) or {}
+    baids = set()
+    for name in BAID_INPUTS:
+        try:
+            value = inputs[name]
+        except (KeyError, IndexError, TypeError):
+            continue
+        values = [value] if isinstance(value, str) else value or []
+        for item in values:
+            if isinstance(item, str):
+                baids.update(BAID_RE.findall(item))
+    return baids
 
 
 @click.command(cls=ValidatorCommand, context_settings=CONTEXT_SETTINGS, no_args_is_help=True)
@@ -122,7 +155,7 @@ def read_options_rows(options_file, demo=False):
 @click.option(
     "--options_file",
     required=True,
-    help="Workflow options main-branch URL with BAIDs in output_basename; local CSV/TSV files require --demo",
+    help="Workflow options main-branch URL with BAIDs in output_basename (or bioassay_id/samples/libraries columns); local CSV/TSV files require --demo",
 )
 @click.option(
     "--demo",
@@ -178,7 +211,12 @@ def task_validator(profile, task_file, manifest, options_file, demo):
             discrepancies.append(
                 f"Task is not DRAFT (status: {status}): {task_id}\t{name}"
             )
-        baids = frozenset(BAID_RE.findall(name))
+        try:
+            input_baids = task_input_baids(task)
+        except Exception as exc:
+            runtime_errors.append(f"Unable to read inputs of task {task_id}: {exc}")
+            continue
+        baids = frozenset(BAID_RE.findall(name)) | input_baids
         if not baids:
             discrepancies.append(f"Task name contains no BAID: {task_id}\t{name}")
         else:
