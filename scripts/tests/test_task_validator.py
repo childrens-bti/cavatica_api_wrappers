@@ -26,6 +26,13 @@ def task(baid, status="DRAFT"):
     return SimpleNamespace(name=f"rna_workflow_20261105_{baid}", status=status)
 
 
+def input_task(basename, status="DRAFT", **inputs):
+    """A task whose BAIDs may be in its samples/libraries inputs (cellranger_multi)."""
+    return SimpleNamespace(
+        name=f"cellranger_multi_20261105_{basename}", status=status, inputs=inputs,
+    )
+
+
 class TestTaskValidator(unittest.TestCase):
     def invoke(
         self, manifest, tasks, task_file=None, demo=False, local=False,
@@ -253,6 +260,79 @@ class TestTaskValidator(unittest.TestCase):
         self.assertIn("No task for options row", result.output)
         self.assertIn("Matched 0 of 1 options rows.", result.output)
         self.assertNotIn("Missing BAID", result.output)
+
+    def test_flex_pool_task_matches_on_samples_input(self):
+        # cellranger_multi Flex pool: output_basename is the pool ID; the BAIDs are
+        # in samples, both in the options row and in the task's inputs.
+        pool = "FLEX_POOL_01"
+        result, _, _, _ = self.invoke(
+            f"Bioassay_ID\n{BAID_A}\n{BAID_B}\n",
+            {"pool": input_task(pool, samples=[f"{BAID_A}=BC001", f"{BAID_B}=BC002|BC003"])},
+            options=f"output_basename\tsamples\n{pool}\t{BAID_A}=BC001,{BAID_B}=BC002|BC003\n",
+        )
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertIn("2 unique options BAIDs and 2 unique manifest BAIDs; 2 BAIDs matched", result.output)
+
+    def test_flex_antibody_pairs_in_samples_are_read(self):
+        pool = "FLEX_POOL_01"
+        result, _, _, _ = self.invoke(
+            f"Bioassay_ID\n{BAID_A}\n{BAID_B}\n",
+            {"pool": input_task(pool, samples=[f"{BAID_A}=BC001+AB001", f"{BAID_B}=BC002+AB002"])},
+            options=f"output_basename\tsamples\n{pool}\t{BAID_A}=BC001+AB001,{BAID_B}=BC002+AB002\n",
+        )
+        self.assertEqual(result.exit_code, 0, result.output)
+
+    def test_libraries_input_adds_vdj_baids_to_the_gex_basename(self):
+        # CITE-seq + TCR: output_basename is the GEX BAID; the TCR BAID is only in libraries.
+        libraries = [f"gex:W1_GEX={BAID_A}", f"ab:W1_ADT={BAID_A}", f"vdj_t:W1_TCR={BAID_B}"]
+        result, _, _, _ = self.invoke(
+            f"Bioassay_ID\n{BAID_A}\n{BAID_B}\n",
+            {"well": input_task(BAID_A, libraries=libraries)},
+            options=f"output_basename\tlibraries\n{BAID_A}\t{','.join(libraries)}\n",
+        )
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertIn("2 BAIDs matched", result.output)
+
+    def test_baid_only_in_samples_must_be_in_manifest(self):
+        pool = "FLEX_POOL_01"
+        result, _, _, _ = self.invoke(
+            f"Bioassay_ID\n{BAID_A}\n",
+            {"pool": input_task(pool, samples=[f"{BAID_A}=BC001", f"{BAID_EXTRA}=BC002"])},
+            options=f"output_basename\tsamples\n{pool}\t{BAID_A}=BC001,{BAID_EXTRA}=BC002\n",
+        )
+        self.assertEqual(result.exit_code, 1, result.output)
+        self.assertIn(f"Options BAID not in manifest: {BAID_EXTRA}", result.output)
+        self.assertIn(f"Task BAID not in manifest {BAID_EXTRA}", result.output)
+
+    def test_task_samples_differing_from_options_row_fail(self):
+        pool = "FLEX_POOL_01"
+        result, _, _, _ = self.invoke(
+            f"Bioassay_ID\n{BAID_A}\n{BAID_B}\n",
+            {"pool": input_task(pool, samples=[f"{BAID_A}=BC001"])},
+            options=f"output_basename\tsamples\n{pool}\t{BAID_A}=BC001,{BAID_B}=BC002\n",
+        )
+        self.assertEqual(result.exit_code, 1, result.output)
+        self.assertIn(f"Missing BAID (options sample has no retrieved task): {BAID_B}", result.output)
+        self.assertIn("Task does not match an options row", result.output)
+
+    def test_pool_task_without_baid_inputs_fails(self):
+        pool = "FLEX_POOL_01"
+        result, _, _, _ = self.invoke(
+            f"Bioassay_ID\n{BAID_A}\n", {"pool": input_task(pool)},
+            options=f"output_basename\tsamples\n{pool}\t{BAID_A}=BC001\n",
+        )
+        self.assertEqual(result.exit_code, 1, result.output)
+        self.assertIn("Task name contains no BAID: pool", result.output)
+
+    def test_options_row_without_baid_in_basename_or_inputs_fails(self):
+        result, api, config, _ = self.invoke(
+            f"Bioassay_ID\n{BAID_A}\n", {"pool": input_task("FLEX_POOL_01")},
+            options="output_basename\tsamples\tlibraries\nFLEX_POOL_01\tSAMPLE1=BC001\t\n",
+        )
+        self.assertEqual(result.exit_code, 2, result.output)
+        self.assertIn("no BAID in output_basename, samples, libraries: 'FLEX_POOL_01'", result.output)
+        config.assert_not_called()
+        api.tasks.get.assert_not_called()
 
     def test_repeated_baid_within_basename_is_counted_once(self):
         basename = f"{BAID_A}_rerun_{BAID_A}"
