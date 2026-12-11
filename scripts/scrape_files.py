@@ -2,6 +2,7 @@ import argparse
 import csv
 import re
 from datetime import date
+from pathlib import Path
 
 from helper_functions import helper_functions as hf
 
@@ -27,6 +28,11 @@ parser.add_argument(
     "--profile",
     default="cavatica",
     help="Profile to use from credentials file (default: cavatica)",
+)
+parser.add_argument(
+    "--output-dir",
+    default=".",
+    help="Directory to write the TSV to; created if missing (default: current directory)",
 )
 args = parser.parse_args()
 
@@ -68,7 +74,9 @@ else:
 
 output_name = re.sub(r"[^\w.-]+", "_", output_name)
 scrape_date = date.today().strftime("%Y%m%d")
-output_file = f"{output_name}_files_{scrape_date}.tsv"
+output_dir = Path(args.output_dir).expanduser()
+output_dir.mkdir(parents=True, exist_ok=True)
+output_file = output_dir / f"{output_name}_files_{scrape_date}.tsv"
 
 def path_from_root(folder):
     """Full path of a folder, starting at its project's root folder."""

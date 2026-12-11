@@ -460,7 +460,7 @@ Replace `my_env` with the name of the conda env used to run the scripts in this 
 
 ## Scraping Files and Metadata
 
-`scrape_files.py` lists every file under a project or folder, including all subfolders, and writes one row per file with its metadata to a TSV in the current directory. It uses the `cavatica` profile from your credentials file unless another is given with `--profile`.
+`scrape_files.py` lists every file under a project or folder, including all subfolders, and writes one row per file with its metadata to a TSV in the current directory, or in `--output-dir` if given (created if missing). It uses the `cavatica` profile from your credentials file unless another is given with `--profile`.
 
 Choose at most one source:
 
@@ -477,6 +477,9 @@ python scripts/scrape_files.py --file <file_id>
 # no option: the PBTA-CBTN, PBTA-PNOC and Chordoma folders, plus the
 # sicklera/pbta-and-normal-crams and childrens-bti/bti-idat-universe projects
 python scripts/scrape_files.py
+
+# write the TSV somewhere other than the current directory
+python scripts/scrape_files.py --project childrens-bti/my-project --output-dir ~/scrapes
 ```
 
 The output is named after what was scraped: `<project>_files_<YYYYMMDD>.tsv`, `<folder name>_files_<YYYYMMDD>.tsv`, or `cavatica_files_<YYYYMMDD>.tsv` for the default folders. Columns are `file_id`, `file_name` and `file_path`, followed by every metadata field found, sorted by name; fields a file doesn't have are left empty. `file_path` starts at the project's root folder (named by the project's UUID), for example `<root>/source-data/<file_name>`, whichever source is used. Folders themselves are not listed.
