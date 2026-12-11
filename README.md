@@ -471,9 +471,6 @@ python scripts/scrape_files.py --project childrens-bti/my-project
 # every file in a folder, by folder id
 python scripts/scrape_files.py --folder <folder_id>
 
-# every file in a file's parent folder, by file id
-python scripts/scrape_files.py --file <file_id>
-
 # no option: the PBTA-CBTN, PBTA-PNOC and Chordoma folders, plus the
 # sicklera/pbta-and-normal-crams and childrens-bti/bti-idat-universe projects
 python scripts/scrape_files.py
@@ -482,7 +479,7 @@ python scripts/scrape_files.py
 python scripts/scrape_files.py --project childrens-bti/my-project --output-dir ~/scrapes
 ```
 
-The output is named after what was scraped: `<project>_files_<YYYYMMDD>.tsv`, `<folder name>_files_<YYYYMMDD>.tsv`, or `cavatica_files_<YYYYMMDD>.tsv` for the default folders. Columns are `file_id`, `file_name` and `file_path`, followed by every metadata field found, sorted by name; fields a file doesn't have are left empty. `file_path` starts at the project's root folder (named by the project's UUID), for example `<root>/source-data/<file_name>`, whichever source is used. Folders themselves are not listed.
+The output is named after what was scraped: `<project>_files_<YYYYMMDD>.tsv`, `<folder name>_files_<YYYYMMDD>.tsv`, or `cavatica_files_<YYYYMMDD>.tsv` for the default folders. Columns are `file_id`, `file_name`, `file_path` and `project` (the CAVATICA project the file is in), followed by every metadata field found, sorted by name; fields a file doesn't have are left empty. `file_path` starts at the project's root folder (named by the project's UUID), for example `<root>/source-data/<file_name>`, whichever source is used. Folders themselves are not listed.
 
 ## Export Files from Cavatica
 

@@ -19,11 +19,6 @@ source.add_argument(
     default=None,
     help="SevenBridges folder id. Lists all content in this folder, including subfolders.",
 )
-source.add_argument(
-    "--file",
-    default=None,
-    help="SevenBridges file id. Lists all content in the file's parent folder, including subfolders.",
-)
 parser.add_argument(
     "--profile",
     default="cavatica",
@@ -39,13 +34,14 @@ args = parser.parse_args()
 # Create API connection
 api = hf.parse_config(args.profile)
 
-# Default folder IDs
-PBTA_CBTN = api.files.get("5cddba54e4b07ea2551f80b3")
-PBTA_PNOC = api.files.get("5d372cb5e4b07ea2a76aee63")
-Chordoma = api.files.get("57ffeecce4b0144f66f0b21c")
-# root folders of sicklera/pbta-and-normal-crams and childrens-bti/bti-idat-universe
-PBTA_CRAMS = api.files.get("68cc43ab4d6ce41a79c14336")
-IDAT_UNIVERSE = api.files.get("6a50f75008505474f8533832")
+# Default folder IDs, scraped when no source is given
+DEFAULT_FOLDER_IDS = [
+    "5cddba54e4b07ea2551f80b3",  # PBTA-CBTN
+    "5d372cb5e4b07ea2a76aee63",  # PBTA-PNOC
+    "57ffeecce4b0144f66f0b21c",  # Chordoma
+    "68cc43ab4d6ce41a79c14336",  # sicklera/pbta-and-normal-crams (root folder)
+    "6a50f75008505474f8533832",  # childrens-bti/bti-idat-universe (root folder)
+]
 
 project = None
 folders_to_process = None
@@ -54,20 +50,15 @@ if args.project:
     project = hf.parse_project(args.project)
     # a project's root folder lists the same content as the project itself
     folders_to_process = [api.files.get(api.projects.get(id=project).root_folder)]
-elif args.file:
-    file_obj = api.files.get(args.file)
-    if not file_obj.parent:
-        raise ValueError(f"File '{args.file}' has no parent folder to scrape")
-    folders_to_process = [api.files.get(file_obj.parent)]
 elif args.folder:
     folders_to_process = [api.files.get(args.folder)]
 else:
-    folders_to_process = [PBTA_CBTN, PBTA_PNOC, Chordoma, PBTA_CRAMS, IDAT_UNIVERSE]
+    folders_to_process = [api.files.get(folder_id) for folder_id in DEFAULT_FOLDER_IDS]
 
 # name the output after whatever was scraped
 if project:
     output_name = project.split("/")[-1]
-elif args.file or args.folder:
+elif args.folder:
     output_name = folders_to_process[0].name
 else:
     output_name = "cavatica"
@@ -104,6 +95,9 @@ for target_folder in folders_to_process:
         if getattr(f, "metadata", None):
             row.update(f.metadata)
 
+        # set after metadata so it always holds the Cavatica project
+        row["project"] = f.project
+
         rows.append(row)
 
 # Collect all columns
@@ -115,9 +109,10 @@ columns = [
     "file_id",
     "file_name",
     "file_path",
+    "project",
 ] + sorted(
     c for c in all_columns
-    if c not in {"file_id", "file_name", "file_path"}
+    if c not in {"file_id", "file_name", "file_path", "project"}
 )
 
 with open(output_file, "w", newline="") as out:
