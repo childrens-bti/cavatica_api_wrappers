@@ -555,6 +555,8 @@ python scripts/bulk_import.py \
 
 With `--manifest`, the script also adds metadata to the imported files. After submitting, it waits for the import jobs to finish (polling every 10 seconds, up to one hour), then sets each file's metadata from its manifest row, matched on the S3 key. Imports that fail or don't finish are listed and get no metadata. A dry run prints the metadata for one example file. The `--s3-keys-file` workflow adds no metadata.
 
+With either input, `--tag` adds tags to every imported file once its import finishes (repeat it for several tags, e.g. `--tag pbta --tag cbtn`). Existing tags are kept and a tag is never added twice.
+
 Only these manifest columns are used; empty and `NA` values are skipped:
 
 | Manifest column | Cavatica metadata key |
@@ -593,6 +595,8 @@ Options:
   --folder TEXT
       Existing folder path under the project root to import into
       (default: project root)
+  --tag TEXT
+      Tag to add to every imported file; repeat for several
   --profile TEXT
       Profile to use from credentials file
       [default: cavatica]

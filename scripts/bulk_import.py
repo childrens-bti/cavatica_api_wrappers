@@ -225,13 +225,14 @@ def wait_for_imports(api, import_ids, poll_seconds=10, timeout_seconds=3600):
     return jobs
 
 
-def set_import_metadata(api, import_ids, metadata_by_key, **wait_kwargs):
+def update_imported_files(api, import_ids, metadata_by_key, tags=(), **wait_kwargs):
     """
-    Wait for imports to finish, then add each imported file's manifest metadata.
+    Wait for imports to finish, then add manifest metadata and tags to the imported files.
 
     Inputs:
         import_ids: list of submitted import job ids
         metadata_by_key: dict of S3 object key -> metadata, from manifest_metadata()
+        tags: tags to add to every imported file; existing tags are kept
     Returns:
         (number of files updated, list of import ids that did not complete)
     """
@@ -245,8 +246,8 @@ def set_import_metadata(api, import_ids, metadata_by_key, **wait_kwargs):
             not_completed.append(import_id)
             continue
 
-        metadata = metadata_by_key.get(job.source.location)
-        if metadata:
+        metadata = metadata_by_key.get(job.source.location, {})
+        if metadata or tags:
             metadata_by_file_id[job.result.id] = metadata
 
     # fetch and edit files 100 at a time; bulk_edit keeps fields that aren't sent
@@ -262,6 +263,8 @@ def set_import_metadata(api, import_ids, metadata_by_key, **wait_kwargs):
                 **(file_obj.metadata or {}),
                 **metadata_by_file_id[file_obj.id],
             }
+            existing_tags = list(file_obj.tags or [])
+            file_obj.tags = existing_tags + [t for t in tags if t not in existing_tags]
             files.append(file_obj)
 
         if not files:
@@ -270,7 +273,7 @@ def set_import_metadata(api, import_ids, metadata_by_key, **wait_kwargs):
             if record.valid:
                 updated += 1
             else:
-                click.echo(f"[error] Could not add metadata: {record.error}")
+                click.echo(f"[error] Could not update file: {record.error}")
 
     return updated, not_completed
 
@@ -310,12 +313,18 @@ def set_import_metadata(api, import_ids, metadata_by_key, **wait_kwargs):
     help="Existing folder to import into, as a path under the project root (e.g. source-data/CBTN-Methylation). Without it, files are imported into the project root.",
 )
 @click.option(
+    "--tag",
+    "tags",
+    multiple=True,
+    help="Tag to add to every imported file; repeat for several (e.g. --tag pbta --tag cbtn). Existing tags are kept.",
+)
+@click.option(
     "--run",
     is_flag=True,
     default=False,
     help="Actually submit the imports. Without this flag, the script only does a dry run.",
 )
-def bulk_import(project, volume, s3_keys_file, profile, manifest, folder_path, run):
+def bulk_import(project, volume, s3_keys_file, profile, manifest, folder_path, tags, run):
     """
     Bulk import files from an S3-backed volume into a Cavatica project.
     The script reads S3 keys from a text file, groups them into batches of 100,
@@ -350,6 +359,7 @@ def bulk_import(project, volume, s3_keys_file, profile, manifest, folder_path, r
         raise ValueError("Please provide either a manifest file or an S3 keys file.")
 
     metadata_by_key = manifest_metadata(manifest) if manifest else {}
+    tags = list(dict.fromkeys(tags))  # drop repeats, keep order
 
     all_items = [
         build_import_item(volume, key, project, parent_folder) for key in s3_keys
@@ -367,6 +377,8 @@ def bulk_import(project, volume, s3_keys_file, profile, manifest, folder_path, r
             click.echo(
                 f"[dry-run] Metadata to add, e.g. {example_key}: {metadata_by_key[example_key]}"
             )
+        if tags:
+            click.echo(f"[dry-run] Tags to add to every file: {tags}")
         click.echo("[dry-run] Nothing was submitted.")
         return
 
@@ -387,13 +399,15 @@ def bulk_import(project, volume, s3_keys_file, profile, manifest, folder_path, r
             else:
                 click.echo(f"[error] Import not submitted: {record.error}")
 
-    if metadata_by_key and import_ids:
-        click.echo("Waiting for imports to finish before adding metadata...")
-        updated, not_completed = set_import_metadata(api, import_ids, metadata_by_key)
-        click.echo(f"Added metadata to {updated} file(s).")
+    if (metadata_by_key or tags) and import_ids:
+        click.echo("Waiting for imports to finish before adding metadata/tags...")
+        updated, not_completed = update_imported_files(
+            api, import_ids, metadata_by_key, tags
+        )
+        click.echo(f"Added metadata/tags to {updated} file(s).")
         if not_completed:
             click.echo(
-                f"[error] {len(not_completed)} import(s) did not complete; no metadata added: "
+                f"[error] {len(not_completed)} import(s) did not complete; no metadata/tags added: "
                 + ", ".join(not_completed)
             )
 
