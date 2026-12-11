@@ -80,7 +80,19 @@ def path_from_root(folder):
     return "/".join(reversed(parts))
 
 
+FIXED_COLUMNS = [
+    "file_id",
+    "file_name",
+    "file_path",
+    "project",
+    "storage_type",
+    "volume",
+    "volume_location",
+    "s3_uri",
+]
+
 rows = []
+volume_roots = {}  # volume -> (bucket, prefix), resolved once per volume
 
 for target_folder in folders_to_process:
     start_path = path_from_root(target_folder)
@@ -95,8 +107,13 @@ for target_folder in folders_to_process:
         if getattr(f, "metadata", None):
             row.update(f.metadata)
 
-        # set after metadata so it always holds the Cavatica project
+        # set after metadata so these always hold Cavatica's values
+        storage = getattr(f, "storage", None)
         row["project"] = f.project
+        row["storage_type"] = getattr(storage, "type", None) or ""
+        row["volume"] = getattr(storage, "volume", None) or ""
+        row["volume_location"] = getattr(storage, "location", None) or ""
+        row["s3_uri"] = hf.file_s3_uri(f, volume_roots)
 
         rows.append(row)
 
@@ -105,15 +122,7 @@ all_columns = set()
 for row in rows:
     all_columns.update(row.keys())
 
-columns = [
-    "file_id",
-    "file_name",
-    "file_path",
-    "project",
-] + sorted(
-    c for c in all_columns
-    if c not in {"file_id", "file_name", "file_path", "project"}
-)
+columns = FIXED_COLUMNS + sorted(c for c in all_columns if c not in FIXED_COLUMNS)
 
 with open(output_file, "w", newline="") as out:
     writer = csv.DictWriter(
