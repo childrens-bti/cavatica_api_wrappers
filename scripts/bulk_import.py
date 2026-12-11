@@ -1,3 +1,5 @@
+import time
+
 import click
 from sevenbridges.errors import SbgError
 from helper_functions import helper_functions as hf
@@ -84,6 +86,49 @@ def parse_manifest(manifest_path):
     return s3_keys
 
 
+# Manifest column -> Cavatica metadata key, set on files imported with --manifest.
+# The Kids First keys hold the external IDs; Bioassay_ID keeps its own key.
+MANIFEST_METADATA_FIELDS = {
+    "Bioassay_ID": "Bioassay_ID",
+    "external_participant_id": "Kids First Participant ID",
+    "external_event_id": "sample_id",
+    "external_aliquot_id": "aliquot_id",
+    "cohort_participant_id": "case_id",
+    "sample_type": "sample_type",
+    "experimental_strategy": "experimental_strategy",
+    "instrument_platform": "platform",
+    "reported_gender": "gender",
+}
+MISSING_VALUES = {"", "NA"}
+
+
+def manifest_metadata(manifest_path):
+    """
+    Build Cavatica metadata for each file in a manifest.
+
+    Inputs:
+        manifest_path: str, path to the manifest file (CSV or TSV)
+    Returns:
+        Dict of S3 object key (without bucket) -> metadata dict. Only columns in
+        MANIFEST_METADATA_FIELDS are used; empty and NA values are skipped.
+    """
+    import pandas as pd
+
+    sep = "\t" if manifest_path.endswith(".tsv") else ","
+    df = pd.read_csv(manifest_path, sep=sep, dtype=str, keep_default_na=False)
+
+    metadata = {}
+    for row in df.to_dict("records"):
+        _, key = parse_s3_uri(f"{row['aws_s3_path'].rstrip('/')}/{row['file_name']}")
+        metadata[key] = {
+            meta_key: row[column].strip()
+            for column, meta_key in MANIFEST_METADATA_FIELDS.items()
+            if column in row and row[column].strip() not in MISSING_VALUES
+        }
+
+    return metadata
+
+
 def load_s3_keys(file_path):
     """Read S3 key paths/objects from a text file, one per line."""
     with open(file_path) as f:
@@ -96,12 +141,141 @@ def chunk_list(items, size):
         yield items[i : i + size]
 
 
-def build_import_item(volume, s3_key_object, project):
-    return {
+def build_import_item(volume, s3_key_object, project, parent=None):
+    """Import item for bulk_submit; imports into the parent folder if given,
+    otherwise into the project root (the API accepts only one of the two)."""
+    item = {
         "volume": volume,
         "location": s3_key_object,
-        "project": project,
     }
+    if parent:
+        item["parent"] = parent
+    else:
+        item["project"] = project
+    return item
+
+
+def resolve_folder_path(api, project, path):
+    """
+    Find a folder by its path under a project's root, e.g. "source-data/CBTN-Methylation".
+
+    Returns:
+        The folder object. Raises click.ClickException if any part of the path
+        is not an existing folder (folders are not created).
+    """
+    folder = api.files.get(id=api.projects.get(id=project).root_folder)
+    walked = []
+
+    for part in [p for p in path.strip("/").split("/") if p]:
+        match = None
+        offset = 0
+        while match is None:
+            page = folder.list_files(limit=CHUNK_SIZE, offset=offset)
+            if len(page) == 0:
+                break
+            match = next((f for f in page if f.is_folder() and f.name == part), None)
+            offset += len(page)
+            if offset >= page.total:
+                break
+
+        walked.append(part)
+        if match is None:
+            raise click.ClickException(
+                f"Folder {'/'.join(walked)!r} not found in project {project!r}"
+            )
+        folder = match
+
+    return folder
+
+
+def wait_for_imports(api, import_ids, poll_seconds=10, timeout_seconds=3600):
+    """
+    Poll import jobs until each is COMPLETED or FAILED, or the timeout passes.
+
+    Returns:
+        Dict of import id -> import job, as last seen.
+    """
+    jobs = {}
+    deadline = time.monotonic() + timeout_seconds
+    pending = list(import_ids)
+
+    while pending:
+        for chunk in chunk_list(pending, CHUNK_SIZE):
+            for record in api.imports.bulk_get(imports=chunk):
+                if record.valid:
+                    jobs[record.resource.id] = record.resource
+
+        pending = [
+            import_id
+            for import_id in import_ids
+            if import_id not in jobs or jobs[import_id].state not in ("COMPLETED", "FAILED")
+        ]
+        click.echo(
+            f"Imports finished: {len(import_ids) - len(pending)}/{len(import_ids)}"
+        )
+        if not pending:
+            break
+        if time.monotonic() > deadline:
+            click.echo(
+                f"[warning] {len(pending)} import(s) still not finished after {timeout_seconds}s"
+            )
+            break
+        time.sleep(poll_seconds)
+
+    return jobs
+
+
+def update_imported_files(api, import_ids, metadata_by_key, tags=(), **wait_kwargs):
+    """
+    Wait for imports to finish, then add manifest metadata and tags to the imported files.
+
+    Inputs:
+        import_ids: list of submitted import job ids
+        metadata_by_key: dict of S3 object key -> metadata, from manifest_metadata()
+        tags: tags to add to every imported file; existing tags are kept
+    Returns:
+        (number of files updated, list of import ids that did not complete)
+    """
+    jobs = wait_for_imports(api, import_ids, **wait_kwargs)
+
+    not_completed = []
+    metadata_by_file_id = {}
+    for import_id in import_ids:
+        job = jobs.get(import_id)
+        if job is None or job.state != "COMPLETED":
+            not_completed.append(import_id)
+            continue
+
+        metadata = metadata_by_key.get(job.source.location, {})
+        if metadata or tags:
+            metadata_by_file_id[job.result.id] = metadata
+
+    # fetch and edit files 100 at a time; bulk_edit keeps fields that aren't sent
+    updated = 0
+    for chunk in chunk_list(list(metadata_by_file_id), CHUNK_SIZE):
+        files = []
+        for record in api.files.bulk_get(files=chunk):
+            if not record.valid:
+                click.echo(f"[error] Could not fetch imported file: {record.error}")
+                continue
+            file_obj = record.resource
+            file_obj.metadata = {
+                **(file_obj.metadata or {}),
+                **metadata_by_file_id[file_obj.id],
+            }
+            existing_tags = list(file_obj.tags or [])
+            file_obj.tags = existing_tags + [t for t in tags if t not in existing_tags]
+            files.append(file_obj)
+
+        if not files:
+            continue
+        for record in api.files.bulk_edit(files=files):
+            if record.valid:
+                updated += 1
+            else:
+                click.echo(f"[error] Could not update file: {record.error}")
+
+    return updated, not_completed
 
 
 @click.command(context_settings=CONTEXT_SETTINGS, no_args_is_help=True)
@@ -133,12 +307,24 @@ def build_import_item(volume, s3_key_object, project):
     help="Path to a manifest file (CSV or TSV) containing S3 keys and metadata. If provided, the script will read S3 keys from the manifest instead of a separate text file.",
 )
 @click.option(
+    "--folder",
+    "folder_path",
+    default=None,
+    help="Existing folder to import into, as a path under the project root (e.g. source-data/CBTN-Methylation). Without it, files are imported into the project root.",
+)
+@click.option(
+    "--tag",
+    "tags",
+    multiple=True,
+    help="Tag to add to every imported file; repeat for several (e.g. --tag pbta --tag cbtn). Existing tags are kept.",
+)
+@click.option(
     "--run",
     is_flag=True,
     default=False,
     help="Actually submit the imports. Without this flag, the script only does a dry run.",
 )
-def bulk_import(project, volume, s3_keys_file, profile, manifest, run):
+def bulk_import(project, volume, s3_keys_file, profile, manifest, folder_path, tags, run):
     """
     Bulk import files from an S3-backed volume into a Cavatica project.
     The script reads S3 keys from a text file, groups them into batches of 100,
@@ -152,6 +338,8 @@ def bulk_import(project, volume, s3_keys_file, profile, manifest, run):
         raise click.ClickException(
             f"Unable to find or access project {project!r}: {exc}"
         ) from exc
+
+    parent_folder = resolve_folder_path(api, project, folder_path).id if folder_path else None
 
     volume_parts = volume.split("/")
     if len(volume_parts) != 2 or not all(volume_parts):
@@ -170,24 +358,58 @@ def bulk_import(project, volume, s3_keys_file, profile, manifest, run):
     else:
         raise ValueError("Please provide either a manifest file or an S3 keys file.")
 
-    all_items = [build_import_item(volume, key, project) for key in s3_keys]
+    metadata_by_key = manifest_metadata(manifest) if manifest else {}
+    tags = list(dict.fromkeys(tags))  # drop repeats, keep order
+
+    all_items = [
+        build_import_item(volume, key, project, parent_folder) for key in s3_keys
+    ]
     chunks = list(chunk_list(all_items, CHUNK_SIZE))
 
+    destination = f"{project}/{folder_path.strip('/')}" if folder_path else f"{project} (root)"
+    click.echo(f"Importing into {destination}.")
     click.echo(f"Loading {len(s3_keys)} S3 key(s).")
     click.echo(f"Prepared {len(chunks)} chunk(s).")
 
     if not run:
+        if metadata_by_key:
+            example_key = next(iter(metadata_by_key))
+            click.echo(
+                f"[dry-run] Metadata to add, e.g. {example_key}: {metadata_by_key[example_key]}"
+            )
+        if tags:
+            click.echo(f"[dry-run] Tags to add to every file: {tags}")
         click.echo("[dry-run] Nothing was submitted.")
         return
 
+    import_ids = []
     for i, chunk in enumerate(
         tqdm(chunks, desc="Submitting chunks", unit="chunk"), start=1
     ):
         click.echo(f"Submitting chunk {i}/{len(chunks)} with {len(chunk)} item(s)...")
         try:
-            api.imports.bulk_submit(imports=chunk)
+            records = api.imports.bulk_submit(imports=chunk)
         except SbgError as e:
             click.echo(f"[error] Chunk {i} failed: {e}")
+            continue
+
+        for record in records:
+            if record.valid:
+                import_ids.append(record.resource.id)
+            else:
+                click.echo(f"[error] Import not submitted: {record.error}")
+
+    if (metadata_by_key or tags) and import_ids:
+        click.echo("Waiting for imports to finish before adding metadata/tags...")
+        updated, not_completed = update_imported_files(
+            api, import_ids, metadata_by_key, tags
+        )
+        click.echo(f"Added metadata/tags to {updated} file(s).")
+        if not_completed:
+            click.echo(
+                f"[error] {len(not_completed)} import(s) did not complete; no metadata/tags added: "
+                + ", ".join(not_completed)
+            )
 
     click.echo("Done.")
 
