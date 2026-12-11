@@ -487,7 +487,6 @@ The output is named after what was scraped: `<project>_files_<YYYYMMDD>.tsv`, `<
 | `volume` | the volume a `VOLUME` file is linked from, e.g. `owner/volume_name` |
 | `volume_location` | the file's location within that volume |
 | `s3_uri` | the file's S3 object, `s3://<bucket>/[<prefix>/]<location>`; empty for `PLATFORM` files and for volumes whose bucket can't be resolved |
-
 Volumes we don't own can't be queried for their bucket, so each volume's bucket and prefix are read once from the download URL of the first of its files in the scrape, adding about one API call per volume. The download URLs themselves are not written out. An `s3_uri` only says where the file points: it doesn't show that the object still exists (CAVATICA keeps links to volumes that have since gone) or that you can read it with your AWS credentials.
 
 ## Export Files from Cavatica

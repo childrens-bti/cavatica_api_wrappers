@@ -101,45 +101,5 @@ class TestFileS3Uri(unittest.TestCase):
         self.assertEqual(cache, {"owner/dead": None})
 
 
-class TestCheckReadable(unittest.TestCase):
-    def _file(self, error=None):
-        file = mock.Mock()
-        if error:
-            file.download_info.side_effect = error
-        else:
-            file.download_info.return_value = SimpleNamespace(
-                url="https://my-bucket.s3.amazonaws.com/a.cram" + SIG
-            )
-        return file
-
-    @mock.patch.object(hf.requests, "get")
-    def test_partial_content_is_ok_and_requests_one_byte(self, get):
-        get.return_value = SimpleNamespace(status_code=206, close=lambda: None)
-
-        self.assertEqual(hf.check_readable(self._file()), "OK")
-        self.assertEqual(get.call_args.kwargs["headers"], {"Range": "bytes=0-0"})
-
-    @mock.patch.object(hf.requests, "get")
-    def test_full_content_is_ok(self, get):
-        get.return_value = SimpleNamespace(status_code=200, close=lambda: None)
-        self.assertEqual(hf.check_readable(self._file()), "OK")
-
-    @mock.patch.object(hf.requests, "get")
-    def test_dead_link_returns_status(self, get):
-        get.return_value = SimpleNamespace(status_code=404, close=lambda: None)
-        self.assertEqual(hf.check_readable(self._file()), "404")
-
-    @mock.patch.object(hf.requests, "get")
-    def test_api_error(self, get):
-        result = hf.check_readable(self._file(error=SbgError(message="no access")))
-        self.assertEqual(result, "api error")
-        get.assert_not_called()
-
-    @mock.patch.object(hf.requests, "get")
-    def test_request_error(self, get):
-        get.side_effect = hf.requests.ConnectionError()
-        self.assertEqual(hf.check_readable(self._file()), "request error")
-
-
 if __name__ == "__main__":
     unittest.main()

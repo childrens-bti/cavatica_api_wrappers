@@ -1,38 +1,13 @@
-import argparse
 import csv
 import re
 from datetime import date
 from pathlib import Path
 
+import click
+
 from helper_functions import helper_functions as hf
 
-parser = argparse.ArgumentParser()
-source = parser.add_mutually_exclusive_group()
-source.add_argument(
-    "--project",
-    default=None,
-    help="Project id (e.g. 'childrens-bti/rokita-itt-913') or project URL. "
-    "Lists all files in the project, including subfolders.",
-)
-source.add_argument(
-    "--folder-id",
-    default=None,
-    help="SevenBridges folder id. Lists all content in this folder, including subfolders.",
-)
-parser.add_argument(
-    "--profile",
-    default="cavatica",
-    help="Profile to use from credentials file (default: cavatica)",
-)
-parser.add_argument(
-    "--output-dir",
-    default=".",
-    help="Directory to write the TSV to; created if missing (default: current directory)",
-)
-args = parser.parse_args()
-
-# Create API connection
-api = hf.parse_config(args.profile)
+CONTEXT_SETTINGS = dict(help_option_names=["-h", "--help"])
 
 # Default folder IDs, scraped when no source is given
 DEFAULT_FOLDER_IDS = [
@@ -43,33 +18,8 @@ DEFAULT_FOLDER_IDS = [
     "6a50f75008505474f8533832",  # childrens-bti/bti-idat-universe (root folder)
 ]
 
-project = None
-folders_to_process = None
 
-if args.project:
-    project = hf.parse_project(args.project)
-    # a project's root folder lists the same content as the project itself
-    folders_to_process = [api.files.get(api.projects.get(id=project).root_folder)]
-elif args.folder_id:
-    folders_to_process = [api.files.get(args.folder_id)]
-else:
-    folders_to_process = [api.files.get(folder_id) for folder_id in DEFAULT_FOLDER_IDS]
-
-# name the output after whatever was scraped
-if project:
-    output_name = project.split("/")[-1]
-elif args.folder_id:
-    output_name = folders_to_process[0].name
-else:
-    output_name = "cavatica"
-
-output_name = re.sub(r"[^\w.-]+", "_", output_name)
-scrape_date = date.today().strftime("%Y%m%d")
-output_dir = Path(args.output_dir).expanduser()
-output_dir.mkdir(parents=True, exist_ok=True)
-output_file = output_dir / f"{output_name}_files_{scrape_date}.tsv"
-
-def path_from_root(folder):
+def path_from_root(api, folder):
     """Full path of a folder, starting at its project's root folder."""
     parts = [folder.name]
     parent_id = folder.parent
@@ -80,58 +30,121 @@ def path_from_root(folder):
     return "/".join(reversed(parts))
 
 
-FIXED_COLUMNS = [
-    "file_id",
-    "file_name",
-    "file_path",
-    "project",
-    "storage_type",
-    "volume",
-    "volume_location",
-    "s3_uri",
-]
+@click.command(context_settings=CONTEXT_SETTINGS)
+@click.option(
+    "--project",
+    default=None,
+    help="Project id (e.g. 'childrens-bti/rokita-itt-913') or project URL. "
+    "Lists all files in the project, including subfolders.",
+)
+@click.option(
+    "--folder-id",
+    default=None,
+    help="SevenBridges folder id. Lists all content in this folder, including subfolders.",
+)
+@click.option(
+    "--profile",
+    default="cavatica",
+    show_default=True,
+    help="Profile to use from credentials file",
+)
+@click.option(
+    "--output-dir",
+    default=".",
+    show_default=True,
+    help="Directory to write the TSV to; created if missing",
+)
+def scrape_files(project, folder_id, profile, output_dir):
+    """
+    List every file under a project or folder, including all subfolders, with its
+    metadata and storage location, and write one row per file to a TSV.
+    With no --project or --folder-id, scrapes the default folders.
+    """
+    if project and folder_id:
+        raise click.UsageError("Give either --project or --folder-id, not both.")
 
-rows = []
-volume_roots = {}  # volume -> (bucket, prefix), resolved once per volume
+    # Create API connection
+    api = hf.parse_config(profile)
 
-for target_folder in folders_to_process:
-    start_path = path_from_root(target_folder)
+    if project:
+        project = hf.parse_project(project)
+        # a project's root folder lists the same content as the project itself
+        folders_to_process = [api.files.get(api.projects.get(id=project).root_folder)]
+    elif folder_id:
+        folders_to_process = [api.files.get(folder_id)]
+    else:
+        folders_to_process = [api.files.get(f_id) for f_id in DEFAULT_FOLDER_IDS]
 
-    for f, file_path in hf.iter_folder_files(target_folder, start_path):
-        row = {
-            "file_id": f.id,
-            "file_name": f.name,
-            "file_path": file_path,
-        }
+    # name the output after whatever was scraped
+    if project:
+        output_name = project.split("/")[-1]
+    elif folder_id:
+        output_name = folders_to_process[0].name
+    else:
+        output_name = "cavatica"
 
-        if getattr(f, "metadata", None):
-            row.update(f.metadata)
+    output_name = re.sub(r"[^\w.-]+", "_", output_name)
+    scrape_date = date.today().strftime("%Y%m%d")
+    output_dir = Path(output_dir).expanduser()
+    output_dir.mkdir(parents=True, exist_ok=True)
+    output_file = output_dir / f"{output_name}_files_{scrape_date}.tsv"
 
-        # set after metadata so these always hold Cavatica's values
-        storage = getattr(f, "storage", None)
-        row["project"] = f.project
-        row["storage_type"] = getattr(storage, "type", None) or ""
-        row["volume"] = getattr(storage, "volume", None) or ""
-        row["volume_location"] = getattr(storage, "location", None) or ""
-        row["s3_uri"] = hf.file_s3_uri(f, volume_roots)
+    fixed_columns = [
+        "file_id",
+        "file_name",
+        "file_path",
+        "project",
+        "storage_type",
+        "volume",
+        "volume_location",
+        "s3_uri",
+    ]
 
-        rows.append(row)
+    rows = []
+    volume_roots = {}  # volume -> (bucket, prefix), resolved once per volume
 
-# Collect all columns
-all_columns = set()
-for row in rows:
-    all_columns.update(row.keys())
+    for target_folder in folders_to_process:
+        start_path = path_from_root(api, target_folder)
 
-columns = FIXED_COLUMNS + sorted(c for c in all_columns if c not in FIXED_COLUMNS)
+        for f, file_path in hf.iter_folder_files(target_folder, start_path):
+            row = {
+                "file_id": f.id,
+                "file_name": f.name,
+                "file_path": file_path,
+            }
 
-with open(output_file, "w", newline="") as out:
-    writer = csv.DictWriter(
-        out,
-        fieldnames=columns,
-        delimiter="\t",
-        lineterminator="\n",
-    )
-    writer.writeheader()
-    writer.writerows(rows)
+            if getattr(f, "metadata", None):
+                row.update(f.metadata)
 
-print(f"Wrote {len(rows)} records to {output_file}")
+            # set after metadata so these always hold Cavatica's values
+            storage = getattr(f, "storage", None)
+            row["project"] = f.project
+            row["storage_type"] = getattr(storage, "type", None) or ""
+            row["volume"] = getattr(storage, "volume", None) or ""
+            row["volume_location"] = getattr(storage, "location", None) or ""
+            row["s3_uri"] = hf.file_s3_uri(f, volume_roots)
+
+            rows.append(row)
+
+    # Collect all columns
+    all_columns = set()
+    for row in rows:
+        all_columns.update(row.keys())
+
+    columns = fixed_columns + sorted(c for c in all_columns if c not in fixed_columns)
+
+    with open(output_file, "w", newline="") as out:
+        writer = csv.DictWriter(
+            out,
+            fieldnames=columns,
+            delimiter="\t",
+            lineterminator="\n",
+        )
+        writer.writeheader()
+        writer.writerows(rows)
+
+    click.echo(f"Wrote {len(rows)} records to {output_file}")
+
+
+if __name__ == "__main__":
+    scrape_files()
