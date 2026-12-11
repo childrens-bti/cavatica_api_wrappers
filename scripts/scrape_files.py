@@ -23,10 +23,15 @@ source.add_argument(
     default=None,
     help="SevenBridges file id. Lists all content in the file's parent folder, including subfolders.",
 )
+parser.add_argument(
+    "--profile",
+    default="cavatica",
+    help="Profile to use from credentials file (default: cavatica)",
+)
 args = parser.parse_args()
 
 # Create API connection
-api = hf.parse_config("cavatica")
+api = hf.parse_config(args.profile)
 
 # Default folder IDs
 PBTA_CBTN = api.files.get("5cddba54e4b07ea2551f80b3")

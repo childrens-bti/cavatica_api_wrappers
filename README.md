@@ -460,7 +460,7 @@ Replace `my_env` with the name of the conda env used to run the scripts in this 
 
 ## Scraping Files and Metadata
 
-`scrape_files.py` lists every file under a project or folder, including all subfolders, and writes one row per file with its metadata to a TSV in the current directory. It uses the `cavatica` profile from your credentials file.
+`scrape_files.py` lists every file under a project or folder, including all subfolders, and writes one row per file with its metadata to a TSV in the current directory. It uses the `cavatica` profile from your credentials file unless another is given with `--profile`.
 
 Choose at most one source:
 
