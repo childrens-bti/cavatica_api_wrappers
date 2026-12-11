@@ -469,7 +469,7 @@ Choose at most one source:
 python scripts/scrape_files.py --project childrens-bti/my-project
 
 # every file in a folder, by folder id
-python scripts/scrape_files.py --folder <folder_id>
+python scripts/scrape_files.py --folder-id <folder_id>
 
 # no option: the PBTA-CBTN, PBTA-PNOC and Chordoma folders, plus the
 # sicklera/pbta-and-normal-crams and childrens-bti/bti-idat-universe projects

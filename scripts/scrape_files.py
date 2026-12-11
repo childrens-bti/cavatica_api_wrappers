@@ -15,7 +15,7 @@ source.add_argument(
     "Lists all files in the project, including subfolders.",
 )
 source.add_argument(
-    "--folder",
+    "--folder-id",
     default=None,
     help="SevenBridges folder id. Lists all content in this folder, including subfolders.",
 )
@@ -50,15 +50,15 @@ if args.project:
     project = hf.parse_project(args.project)
     # a project's root folder lists the same content as the project itself
     folders_to_process = [api.files.get(api.projects.get(id=project).root_folder)]
-elif args.folder:
-    folders_to_process = [api.files.get(args.folder)]
+elif args.folder_id:
+    folders_to_process = [api.files.get(args.folder_id)]
 else:
     folders_to_process = [api.files.get(folder_id) for folder_id in DEFAULT_FOLDER_IDS]
 
 # name the output after whatever was scraped
 if project:
     output_name = project.split("/")[-1]
-elif args.folder:
+elif args.folder_id:
     output_name = folders_to_process[0].name
 else:
     output_name = "cavatica"
