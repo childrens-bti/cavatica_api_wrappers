@@ -553,6 +553,26 @@ python scripts/bulk_import.py \
   --run
 ```
 
+With `--manifest`, the script also adds metadata to the imported files. After submitting, it waits for the import jobs to finish (polling every 10 seconds, up to one hour), then sets each file's metadata from its manifest row, matched on the S3 key. Imports that fail or don't finish are listed and get no metadata. A dry run prints the metadata for one example file. The `--s3-keys-file` workflow adds no metadata.
+
+Only these manifest columns are used; empty and `NA` values are skipped:
+
+| Manifest column | Cavatica metadata key |
+|---|---|
+| `Bioassay_ID` | `Bioassay_ID` |
+| `external_participant_id` | `Kids First Participant ID` |
+| `external_event_id` | `sample_id` |
+| `external_aliquot_id` | `aliquot_id` |
+| `cohort_participant_id` | `case_id` |
+| `sample_type` | `sample_type` |
+| `experimental_strategy` | `experimental_strategy` |
+| `instrument_platform` | `platform` |
+| `reported_gender` | `gender` |
+
+To change the mapping, edit `MANIFEST_METADATA_FIELDS` in `scripts/bulk_import.py`.
+
+Files are imported into the project root unless `--folder` is given with the path of an existing folder under the project root, e.g. `--folder source-data/CBTN-Methylation`. The script looks the folder up before submitting anything and stops if any part of the path doesn't exist; it does not create folders.
+
 ```bash
 python scripts/bulk_import.py
 Usage: bulk_import.py [OPTIONS]
@@ -570,6 +590,9 @@ Options:
       Text file containing S3 object keys (file paths)
   --manifest PATH
       CSV or TSV manifest containing `aws_s3_path` and `file_name` columns
+  --folder TEXT
+      Existing folder path under the project root to import into
+      (default: project root)
   --profile TEXT
       Profile to use from credentials file
       [default: cavatica]
