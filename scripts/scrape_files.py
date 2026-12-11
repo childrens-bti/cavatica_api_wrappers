@@ -125,6 +125,7 @@ with open(output_file, "w", newline="") as out:
         out,
         fieldnames=columns,
         delimiter="\t",
+        lineterminator="\n",
     )
     writer.writeheader()
     writer.writerows(rows)
