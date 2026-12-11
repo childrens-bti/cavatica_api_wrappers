@@ -1,0 +1,116 @@
+import argparse
+import csv
+import re
+from datetime import date
+
+from helper_functions import helper_functions as hf
+
+parser = argparse.ArgumentParser()
+source = parser.add_mutually_exclusive_group()
+source.add_argument(
+    "--project",
+    default=None,
+    help="Project id (e.g. 'childrens-bti/rokita-itt-913') or project URL. "
+    "Lists all files in the project, including subfolders.",
+)
+source.add_argument(
+    "--folder",
+    default=None,
+    help="SevenBridges folder id. Lists all content in this folder, including subfolders.",
+)
+source.add_argument(
+    "--file",
+    default=None,
+    help="SevenBridges file id. Lists all content in the file's parent folder, including subfolders.",
+)
+args = parser.parse_args()
+
+# Create API connection
+api = hf.parse_config("cavatica")
+
+# CBTN folder IDs
+PBTA_CBTN = api.files.get("5cddba54e4b07ea2551f80b3")
+PBTA_PNOC = api.files.get("5d372cb5e4b07ea2a76aee63")
+Chordoma = api.files.get("57ffeecce4b0144f66f0b21c")
+
+project = None
+folders_to_process = None
+
+if args.project:
+    project = hf.parse_project(args.project)
+    # a project's root folder lists the same content as the project itself
+    folders_to_process = [api.files.get(api.projects.get(id=project).root_folder)]
+elif args.file:
+    file_obj = api.files.get(args.file)
+    if not file_obj.parent:
+        raise ValueError(f"File '{args.file}' has no parent folder to scrape")
+    folders_to_process = [api.files.get(file_obj.parent)]
+elif args.folder:
+    folders_to_process = [api.files.get(args.folder)]
+else:
+    folders_to_process = [PBTA_CBTN, PBTA_PNOC, Chordoma]
+
+# name the output after whatever was scraped
+if project:
+    output_name = project.split("/")[-1]
+elif args.file or args.folder:
+    output_name = folders_to_process[0].name
+else:
+    output_name = "cavatica"
+
+output_name = re.sub(r"[^\w.-]+", "_", output_name)
+scrape_date = date.today().strftime("%Y%m%d")
+output_file = f"{output_name}_files_{scrape_date}.tsv"
+
+def path_from_root(folder):
+    """Full path of a folder, starting at its project's root folder."""
+    parts = [folder.name]
+    parent_id = folder.parent
+    while parent_id:
+        parent = api.files.get(parent_id)
+        parts.append(parent.name)
+        parent_id = parent.parent
+    return "/".join(reversed(parts))
+
+
+rows = []
+
+for target_folder in folders_to_process:
+    start_path = path_from_root(target_folder)
+
+    for f, file_path in hf.iter_folder_files(target_folder, start_path):
+        row = {
+            "file_id": f.id,
+            "file_name": f.name,
+            "file_path": file_path,
+        }
+
+        if getattr(f, "metadata", None):
+            row.update(f.metadata)
+
+        rows.append(row)
+
+# Collect all columns
+all_columns = set()
+for row in rows:
+    all_columns.update(row.keys())
+
+columns = [
+    "file_id",
+    "file_name",
+    "file_path",
+] + sorted(
+    c for c in all_columns
+    if c not in {"file_id", "file_name", "file_path"}
+)
+
+with open(output_file, "w", newline="") as out:
+    writer = csv.DictWriter(
+        out,
+        fieldnames=columns,
+        delimiter="\t",
+    )
+    writer.writeheader()
+    writer.writerows(rows)
+
+print(f"Wrote {len(rows)} records to {output_file}")

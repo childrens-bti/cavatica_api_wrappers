@@ -458,6 +458,28 @@ Replace `/path/to/cavatica_api_wrappers` with the full path of this repo.
 Replace `/path/to/conda` with the output from `whereis conda`.
 Replace `my_env` with the name of the conda env used to run the scripts in this repo.
 
+## Scraping Files and Metadata
+
+`scrape_files.py` lists every file under a project or folder, including all subfolders, and writes one row per file with its metadata to a TSV in the current directory. It uses the `cavatica` profile from your credentials file.
+
+Choose at most one source:
+
+```bash
+# every file in a project (id or url)
+python scripts/scrape_files.py --project childrens-bti/my-project
+
+# every file in a folder, by folder id
+python scripts/scrape_files.py --folder <folder_id>
+
+# every file in a file's parent folder, by file id
+python scripts/scrape_files.py --file <file_id>
+
+# no option: the PBTA-CBTN, PBTA-PNOC and Chordoma folders
+python scripts/scrape_files.py
+```
+
+The output is named after what was scraped: `<project>_files_<YYYYMMDD>.tsv`, `<folder name>_files_<YYYYMMDD>.tsv`, or `cavatica_files_<YYYYMMDD>.tsv` for the default folders. Columns are `file_id`, `file_name` and `file_path`, followed by every metadata field found, sorted by name; fields a file doesn't have are left empty. `file_path` starts at the project's root folder (named by the project's UUID), for example `<root>/source-data/<file_name>`, whichever source is used. Folders themselves are not listed.
+
 ## Export Files from Cavatica
 
 To export files, you will need a list of file ids on Cavatica, the name of the volume on Cavatica, and permission within Cavatica to export to that volume.
