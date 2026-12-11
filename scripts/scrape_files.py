@@ -28,10 +28,13 @@ args = parser.parse_args()
 # Create API connection
 api = hf.parse_config("cavatica")
 
-# CBTN folder IDs
+# Default folder IDs
 PBTA_CBTN = api.files.get("5cddba54e4b07ea2551f80b3")
 PBTA_PNOC = api.files.get("5d372cb5e4b07ea2a76aee63")
 Chordoma = api.files.get("57ffeecce4b0144f66f0b21c")
+# root folders of sicklera/pbta-and-normal-crams and childrens-bti/bti-idat-universe
+PBTA_CRAMS = api.files.get("68cc43ab4d6ce41a79c14336")
+IDAT_UNIVERSE = api.files.get("6a50f75008505474f8533832")
 
 project = None
 folders_to_process = None
@@ -48,7 +51,7 @@ elif args.file:
 elif args.folder:
     folders_to_process = [api.files.get(args.folder)]
 else:
-    folders_to_process = [PBTA_CBTN, PBTA_PNOC, Chordoma]
+    folders_to_process = [PBTA_CBTN, PBTA_PNOC, Chordoma, PBTA_CRAMS, IDAT_UNIVERSE]
 
 # name the output after whatever was scraped
 if project:

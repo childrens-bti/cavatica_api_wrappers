@@ -474,7 +474,8 @@ python scripts/scrape_files.py --folder <folder_id>
 # every file in a file's parent folder, by file id
 python scripts/scrape_files.py --file <file_id>
 
-# no option: the PBTA-CBTN, PBTA-PNOC and Chordoma folders
+# no option: the PBTA-CBTN, PBTA-PNOC and Chordoma folders, plus the
+# sicklera/pbta-and-normal-crams and childrens-bti/bti-idat-universe projects
 python scripts/scrape_files.py
 ```
 
