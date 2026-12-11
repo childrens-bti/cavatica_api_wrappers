@@ -3,6 +3,7 @@
 import configparser
 import sys
 from pathlib import Path
+from urllib.parse import unquote, urlparse
 from sevenbridges import Api
 from sevenbridges.errors import SbgError
 from sevenbridges.http.error_handlers import rate_limit_sleeper, maintenance_sleeper
@@ -47,6 +48,114 @@ def get_all_files_folder(api, folder) -> list:
                 received += LIMIT
 
     return all_files
+
+
+def iter_folder_files(folder, folder_path=None):
+    """
+    Yield every regular file under a folder, at any depth, with its path.
+    Inputs:
+    - folder: file object with is_folder() == True
+    - folder_path: path to use for the folder itself (default: folder.name)
+    Yields:
+    - (file object, path) tuples, where path is "<folder_path>/.../<file name>".
+      Folders themselves are not yielded, and file names are not modified.
+    """
+    if not folder.is_folder():
+        raise ValueError(f"ERROR: File {folder.name} is not a folder")
+
+    folders_to_visit = [(folder, folder_path or folder.name)]
+
+    while folders_to_visit:
+        current, current_path = folders_to_visit.pop()
+        offset = 0
+
+        while True:
+            page = current.list_files(limit=LIMIT, offset=offset)
+            received = len(page)
+            if received == 0:
+                break
+
+            for child in page:
+                child_path = f"{current_path}/{child.name}"
+                if child.is_folder():
+                    folders_to_visit.append((child, child_path))
+                else:
+                    yield child, child_path
+
+            offset += received
+            if offset >= page.total:
+                break
+
+
+def s3_root_from_download_url(url, location):
+    """
+    Work out a volume's S3 bucket and prefix from one of its files.
+    The volume's own settings can't be read for volumes we don't own, but a
+    file's presigned download URL holds the bucket and the object key, and the
+    key is always [prefix/] + the file's storage location.
+    Inputs:
+    - url: the file's download_info().url
+    - location: the file's storage.location
+    Returns:
+    - (bucket, prefix) tuple, prefix "" when the volume has none, or None if
+      the URL is not an S3 URL or its key doesn't end with the location.
+    """
+    parsed = urlparse(url)
+    host = parsed.netloc
+    key = unquote(parsed.path.lstrip("/"))
+    if not host.endswith(".amazonaws.com"):
+        return None
+
+    if host.startswith("s3.") or host.startswith("s3-"):
+        # path style: s3.<region>.amazonaws.com/<bucket>/<key>
+        if "/" not in key:
+            return None
+        bucket, key = key.split("/", 1)
+    else:
+        # virtual-host style: <bucket>.s3.<region>.amazonaws.com/<key>
+        bucket = host.split(".s3", 1)[0]
+
+    location = location.lstrip("/")
+    if not location or not key.endswith(location):
+        return None
+    prefix = key[: -len(location)].rstrip("/")
+    if prefix and not key.startswith(prefix + "/"):
+        return None
+    return bucket, prefix
+
+
+def file_s3_uri(file, volume_roots):
+    """
+    S3 URI of a volume-stored file, e.g. s3://<bucket>/<prefix>/<location>.
+    Inputs:
+    - file: file object with a storage attribute
+    - volume_roots: dict cache of volume -> (bucket, prefix) or None; each
+      volume is resolved once, from the first of its files seen
+    Returns:
+    - the URI, or "" for files not on a volume and for volumes that could not
+      be resolved. The presigned download URL is never returned or logged.
+    """
+    storage = getattr(file, "storage", None)
+    volume = getattr(storage, "volume", None)
+    location = getattr(storage, "location", None)
+    if not volume or not location:
+        return ""
+
+    if volume not in volume_roots:
+        try:
+            volume_roots[volume] = s3_root_from_download_url(
+                file.download_info().url, location
+            )
+        except SbgError as e:
+            print(f"Could not resolve S3 bucket of volume {volume}: {e}", file=sys.stderr)
+            volume_roots[volume] = None
+
+    root = volume_roots[volume]
+    if root is None:
+        return ""
+    bucket, prefix = root
+    key = f"{prefix}/{location.lstrip('/')}" if prefix else location.lstrip("/")
+    return f"s3://{bucket}/{key}"
 
 
 def get_all_files(api, project) -> list:

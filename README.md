@@ -458,6 +458,37 @@ Replace `/path/to/cavatica_api_wrappers` with the full path of this repo.
 Replace `/path/to/conda` with the output from `whereis conda`.
 Replace `my_env` with the name of the conda env used to run the scripts in this repo.
 
+## Scraping Files and Metadata
+
+`scrape_files.py` lists every file under a project or folder, including all subfolders, and writes one row per file with its metadata to a TSV in the current directory, or in `--output-dir` if given (created if missing). It uses the `cavatica` profile from your credentials file unless another is given with `--profile`.
+
+Choose at most one source:
+
+```bash
+# every file in a project (id or url)
+python scripts/scrape_files.py --project childrens-bti/my-project
+
+# every file in a folder, by folder id
+python scripts/scrape_files.py --folder-id <folder_id>
+
+# no option: the PBTA-CBTN, PBTA-PNOC and Chordoma folders, plus the
+# sicklera/pbta-and-normal-crams and childrens-bti/bti-idat-universe projects
+python scripts/scrape_files.py
+
+# write the TSV somewhere other than the current directory
+python scripts/scrape_files.py --project childrens-bti/my-project --output-dir ~/scrapes
+```
+
+The output is named after what was scraped: `<project>_files_<YYYYMMDD>.tsv`, `<folder name>_files_<YYYYMMDD>.tsv`, or `cavatica_files_<YYYYMMDD>.tsv` for the default folders. Columns are `file_id`, `file_name`, `file_path`, `project` (the CAVATICA project the file is in) and the storage columns below, followed by every metadata field found, sorted by name; fields a file doesn't have are left empty. `file_path` starts at the project's root folder (named by the project's UUID), for example `<root>/source-data/<file_name>`, whichever source is used. Folders themselves are not listed.
+
+| Column | Contents |
+| --- | --- |
+| `storage_type` | `VOLUME` for files linked from a cloud volume, `PLATFORM` for files stored by CAVATICA itself (e.g. uploads) |
+| `volume` | the volume a `VOLUME` file is linked from, e.g. `owner/volume_name` |
+| `volume_location` | the file's location within that volume |
+| `s3_uri` | the file's S3 object, `s3://<bucket>/[<prefix>/]<location>`; empty for `PLATFORM` files and for volumes whose bucket can't be resolved |
+Volumes we don't own can't be queried for their bucket, so each volume's bucket and prefix are read once from the download URL of the first of its files in the scrape, adding about one API call per volume. The download URLs themselves are not written out. An `s3_uri` only says where the file points: it doesn't show that the object still exists (CAVATICA keeps links to volumes that have since gone) or that you can read it with your AWS credentials.
+
 ## Export Files from Cavatica
 
 To export files, you will need a list of file ids on Cavatica, the name of the volume on Cavatica, and permission within Cavatica to export to that volume.
