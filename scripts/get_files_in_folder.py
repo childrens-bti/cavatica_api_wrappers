@@ -71,41 +71,23 @@ def iter_regular_files(api, initial_files, debug=False):
             continue
 
         print(f"Getting files in {file_obj.name}", file=sys.stderr)
-        folders_to_visit = [(file_obj, file_obj.name)]
         files_processed = 0
         files_found = 0
 
-        while folders_to_visit:
-            folder, folder_path = folders_to_visit.pop()
-            offset = 0
+        for child, child_path in hf.iter_folder_files(file_obj):
+            files_processed += 1
+            if child.id not in yielded_ids:
+                child.name = child_path
+                yielded_ids.add(child.id)
+                files_found += 1
+                yield child
 
-            while True:
-                page = folder.list_files(limit=hf.LIMIT, offset=offset)
-                received = len(page)
-                if received == 0:
-                    break
-
-                for child in page:
-                    files_processed += 1
-                    child_path = f"{folder_path}/{child.name}"
-                    if child.is_folder():
-                        folders_to_visit.append((child, child_path))
-                    elif child.id not in yielded_ids:
-                        child.name = child_path
-                        yielded_ids.add(child.id)
-                        files_found += 1
-                        yield child
-
-                    if debug and files_processed % 1000 == 0:
-                        print(
-                            f"Processed {files_processed} entries; "
-                            f"found {files_found} files",
-                            file=sys.stderr,
-                        )
-
-                offset += received
-                if offset >= page.total:
-                    break
+            if debug and files_processed % 1000 == 0:
+                print(
+                    f"Processed {files_processed} files; "
+                    f"found {files_found} new files",
+                    file=sys.stderr,
+                )
 
         print(f"Found {files_found} files", file=sys.stderr)
 

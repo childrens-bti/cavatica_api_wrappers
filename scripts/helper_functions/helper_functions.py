@@ -49,6 +49,43 @@ def get_all_files_folder(api, folder) -> list:
     return all_files
 
 
+def iter_folder_files(folder, folder_path=None):
+    """
+    Yield every regular file under a folder, at any depth, with its path.
+    Inputs:
+    - folder: file object with is_folder() == True
+    - folder_path: path to use for the folder itself (default: folder.name)
+    Yields:
+    - (file object, path) tuples, where path is "<folder_path>/.../<file name>".
+      Folders themselves are not yielded, and file names are not modified.
+    """
+    if not folder.is_folder():
+        raise ValueError(f"ERROR: File {folder.name} is not a folder")
+
+    folders_to_visit = [(folder, folder_path or folder.name)]
+
+    while folders_to_visit:
+        current, current_path = folders_to_visit.pop()
+        offset = 0
+
+        while True:
+            page = current.list_files(limit=LIMIT, offset=offset)
+            received = len(page)
+            if received == 0:
+                break
+
+            for child in page:
+                child_path = f"{current_path}/{child.name}"
+                if child.is_folder():
+                    folders_to_visit.append((child, child_path))
+                else:
+                    yield child, child_path
+
+            offset += received
+            if offset >= page.total:
+                break
+
+
 def get_all_files(api, project) -> list:
     """
     Get all files in a project including in folders
