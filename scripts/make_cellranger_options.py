@@ -6,7 +6,7 @@ the options TSV for create_task_from_wf_cwl.py, with the cellranger_count app's
 libraries, samples and fastqs inputs filled in from the manifest:
 
   - libraries: one <type>:<FASTQ prefix>[=<Bioassay_ID>] per FASTQ prefix, with the
-    type from experimental_strategy and feature_type (gex, ab, vdj_t, vdj_b)
+    type from experimental_strategy and library_type (gex, ab, vdj_t, vdj_b)
   - samples (Flex): one <Bioassay_ID>=<probe barcode>[|...] per Cell Ranger sample,
     as BC001+AB001 pairs when every sample has one GEX and one antibody barcode
   - fastqs: the pool's FASTQ file names
@@ -48,13 +48,13 @@ def library_type(row):
         return "vdj_t"
     if strategy == "scBCR-Seq":
         return "vdj_b"
-    feature_type = row.get("feature_type", "").lower()
-    if strategy in ("CITE-Seq", FLEX) and feature_type == "ab":
+    modality = row.get("library_type", "").strip().upper()
+    if strategy in ("CITE-Seq", FLEX) and modality == "ADT":
         return "ab"
-    if feature_type in ("", "gex"):
+    if modality == "GEX" or (modality == "" and strategy in ("scRNA-Seq", "snRNA-Seq")):
         return "gex"
     raise click.ClickException(
-        f"{row['file_name']}: feature_type {row.get('feature_type')!r} is not valid for {strategy}"
+        f"{row['file_name']}: library_type {row.get('library_type')!r} is not valid for {strategy}"
     )
 
 

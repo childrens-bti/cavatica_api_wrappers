@@ -189,7 +189,7 @@ python scripts/run_tasks.py \
 
 `scripts/make_cellranger_options.py` writes the options TSV for cellranger-cwl's `cellranger_count` app from a data-modeling manifest, so its `libraries`, `samples` and `fastqs` inputs are not written by hand. It makes one row (one task) per `library_pool_id`, the GEM well or Flex pool Cell Ranger processes in one run, from the manifest's 10x single-cell rows (`scRNA-Seq`, `snRNA-Seq`, `CITE-Seq`, `scTCR-Seq`, `scBCR-Seq`, `10x Flex GEX`):
 
-- `libraries`: one `<type>:<FASTQ prefix>=<Bioassay_ID>` per FASTQ prefix, with the type from `experimental_strategy` and `feature_type` (`gex`, `ab`, `vdj_t`, `vdj_b`); no Bioassay IDs in a Flex pool
+- `libraries`: one `<type>:<FASTQ prefix>=<Bioassay_ID>` per FASTQ prefix, with the type from `experimental_strategy` and `library_type` (GEX → `gex`, ADT → `ab`, scTCR-Seq → `vdj_t`, scBCR-Seq → `vdj_b`); no Bioassay IDs in a Flex pool
 - `samples` (Flex): one `<Bioassay_ID>=<probe barcode>[|...]` per Bioassay, as `BC001+AB001` pairs when every sample has one GEX and one antibody barcode
 - `fastqs`: the pool's FASTQ file names
 - `task_label`: the `library_pool_id`, so each task is named `cellranger-count_<date>_<itt-id>_<library_pool_id>` (see above)

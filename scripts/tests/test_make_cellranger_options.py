@@ -21,10 +21,10 @@ def fastqs(prefix):
     return [f"{prefix}_S1_L001_R1_001.fastq.gz", f"{prefix}_S1_L001_R2_001.fastq.gz"]
 
 
-def rows(strategy, baid, pool, prefix, feature_type="", probe_barcode_id="", **extra):
+def rows(strategy, baid, pool, prefix, library_type="GEX", probe_barcode_id="", **extra):
     probe_set = PROBES if strategy == script.FLEX else ""
     return [{"Bioassay_ID": baid, "experimental_strategy": strategy, "library_pool_id": pool,
-             "file_name": f, "file_format": "FASTQ", "feature_type": feature_type,
+             "file_name": f, "file_format": "FASTQ", "library_type": library_type,
              "probe_barcode_id": probe_barcode_id, "probe_set": probe_set, **extra}
             for f in fastqs(prefix)]
 
@@ -35,7 +35,7 @@ def options(manifest, refs=REFS, pools=()):
 
 class TestMakeOptions(unittest.TestCase):
     def test_gex(self):
-        (row,) = options(rows("scRNA-Seq", "BA_AAAAAAAA", "W1", "LIB1", "gex"))
+        (row,) = options(rows("scRNA-Seq", "BA_AAAAAAAA", "W1", "LIB1", "GEX"))
         self.assertEqual(row["libraries"], "gex:LIB1=BA_AAAAAAAA")
         self.assertEqual(row["fastqs"], ",".join(fastqs("LIB1")))
         self.assertEqual(row["transcriptome"], REFS["transcriptome"])
@@ -48,17 +48,17 @@ class TestMakeOptions(unittest.TestCase):
         self.assertEqual(row["libraries"], "gex:LIB1=BA_AAAAAAAA,gex:LIB1_TOPUP=BA_AAAAAAAA")
 
     def test_cite_vdj(self):
-        (row,) = options(rows("scTCR-Seq", "BA_BBBBBBBB", "W1", "W1_TCR", "vdj")
-                         + rows("CITE-Seq", "BA_AAAAAAAA", "W1", "W1_ADT", "ab")
-                         + rows("scBCR-Seq", "BA_CCCCCCCC", "W1", "W1_BCR", "vdj")
-                         + rows("CITE-Seq", "BA_AAAAAAAA", "W1", "W1_GEX", "gex"))
+        (row,) = options(rows("scTCR-Seq", "BA_BBBBBBBB", "W1", "W1_TCR", "VDJ-T")
+                         + rows("CITE-Seq", "BA_AAAAAAAA", "W1", "W1_ADT", "ADT")
+                         + rows("scBCR-Seq", "BA_CCCCCCCC", "W1", "W1_BCR", "VDJ-B")
+                         + rows("CITE-Seq", "BA_AAAAAAAA", "W1", "W1_GEX", "GEX"))
         self.assertEqual(row["libraries"], "gex:W1_GEX=BA_AAAAAAAA,ab:W1_ADT=BA_AAAAAAAA,"
                          "vdj_t:W1_TCR=BA_BBBBBBBB,vdj_b:W1_BCR=BA_CCCCCCCC")
         self.assertEqual(row["feature_reference"], REFS["feature_reference"])
         self.assertEqual(row["vdj_reference"], REFS["vdj_reference"])
 
     def test_vdj_only(self):
-        (row,) = options(rows("scTCR-Seq", "BA_BBBBBBBB", "W1", "W1_TCR", "vdj"))
+        (row,) = options(rows("scTCR-Seq", "BA_BBBBBBBB", "W1", "W1_TCR", "VDJ-T"))
         self.assertEqual(row["libraries"], "vdj_t:W1_TCR=BA_BBBBBBBB")
         self.assertEqual(row["transcriptome"], "")
 
@@ -73,33 +73,33 @@ class TestMakeOptions(unittest.TestCase):
 
     def test_flex(self):
         # A pooled FASTQ is listed once per sample/probe barcode.
-        (row,) = options(rows(script.FLEX, "BA_AAAAAAAA", "P1", "POOL1", "gex", "BC001")
-                         + rows(script.FLEX, "BA_BBBBBBBB", "P1", "POOL1", "gex", "BC003")
-                         + rows(script.FLEX, "BA_BBBBBBBB", "P1", "POOL1", "gex", "BC002"))
+        (row,) = options(rows(script.FLEX, "BA_AAAAAAAA", "P1", "POOL1", "GEX", "BC001")
+                         + rows(script.FLEX, "BA_BBBBBBBB", "P1", "POOL1", "GEX", "BC003")
+                         + rows(script.FLEX, "BA_BBBBBBBB", "P1", "POOL1", "GEX", "BC002"))
         self.assertEqual(row["libraries"], "gex:POOL1")
         self.assertEqual(row["samples"], "BA_AAAAAAAA=BC001,BA_BBBBBBBB=BC002|BC003")
         self.assertEqual(row["fastqs"], ",".join(fastqs("POOL1")))
         self.assertEqual(row["probe_set"], f"{PROBES}.csv")
 
     def test_flex_ab_paired(self):
-        (row,) = options(rows(script.FLEX, "BA_AAAAAAAA", "P1", "POOL1", "gex", "BC001")
-                         + rows(script.FLEX, "BA_AAAAAAAA", "P1", "POOL1_ADT", "ab", "AB001")
-                         + rows(script.FLEX, "BA_BBBBBBBB", "P1", "POOL1", "gex", "BC002")
-                         + rows(script.FLEX, "BA_BBBBBBBB", "P1", "POOL1_ADT", "ab", "AB002"))
+        (row,) = options(rows(script.FLEX, "BA_AAAAAAAA", "P1", "POOL1", "GEX", "BC001")
+                         + rows(script.FLEX, "BA_AAAAAAAA", "P1", "POOL1_ADT", "ADT", "AB001")
+                         + rows(script.FLEX, "BA_BBBBBBBB", "P1", "POOL1", "GEX", "BC002")
+                         + rows(script.FLEX, "BA_BBBBBBBB", "P1", "POOL1_ADT", "ADT", "AB002"))
         self.assertEqual(row["libraries"], "gex:POOL1,ab:POOL1_ADT")
         self.assertEqual(row["samples"], "BA_AAAAAAAA=BC001+AB001,BA_BBBBBBBB=BC002+AB002")
 
     def test_flex_ab_ambiguous_pairs(self):
         # A sample with two GEX barcodes: Cell Ranger pairs them itself.
-        (row,) = options(rows(script.FLEX, "BA_AAAAAAAA", "P1", "POOL1", "gex", "BC001")
-                         + rows(script.FLEX, "BA_AAAAAAAA", "P1", "POOL1", "gex", "BC002")
-                         + rows(script.FLEX, "BA_AAAAAAAA", "P1", "POOL1_ADT", "ab", "AB001"))
+        (row,) = options(rows(script.FLEX, "BA_AAAAAAAA", "P1", "POOL1", "GEX", "BC001")
+                         + rows(script.FLEX, "BA_AAAAAAAA", "P1", "POOL1", "GEX", "BC002")
+                         + rows(script.FLEX, "BA_AAAAAAAA", "P1", "POOL1_ADT", "ADT", "AB001"))
         self.assertEqual(row["samples"], "BA_AAAAAAAA=BC001|BC002")
 
     def test_flex_topup_and_custom_probe_set(self):
         custom = f"{PROBES}_custom_v1.csv"
-        (row,) = options(rows(script.FLEX, "BA_AAAAAAAA", "P1", "POOL1", "gex", "bc001", probe_set=custom)
-                         + rows(script.FLEX, "BA_AAAAAAAA", "P1", "POOL1_TOPUP", "gex", "bc001", probe_set=custom))
+        (row,) = options(rows(script.FLEX, "BA_AAAAAAAA", "P1", "POOL1", "GEX", "bc001", probe_set=custom)
+                         + rows(script.FLEX, "BA_AAAAAAAA", "P1", "POOL1_TOPUP", "GEX", "bc001", probe_set=custom))
         self.assertEqual(row["libraries"], "gex:POOL1,gex:POOL1_TOPUP")
         self.assertEqual(row["samples"], "BA_AAAAAAAA=BC001")
         self.assertEqual(row["probe_set"], custom)
@@ -121,36 +121,38 @@ class TestMakeOptions(unittest.TestCase):
         self.assertIn(text, ctx.exception.message)
 
     def test_rejected(self):
-        self.assert_rejected(rows(script.FLEX, "BA_AAAAAAAA", "P1", "POOL1", "gex", "BC001")
-                             + rows("scTCR-Seq", "BA_BBBBBBBB", "P1", "W1_TCR"), "mixes")
+        self.assert_rejected(rows(script.FLEX, "BA_AAAAAAAA", "P1", "POOL1", "GEX", "BC001")
+                             + rows("scTCR-Seq", "BA_BBBBBBBB", "P1", "W1_TCR", "VDJ-T"), "mixes")
         self.assert_rejected(rows("scRNA-Seq", "BA_AAAAAAAA", "W1", "LIB1")
                              + rows("scRNA-Seq", "BA_BBBBBBBB", "W1", "LIB1_TOPUP"), "several Bioassay_IDs")
-        self.assert_rejected(rows("CITE-Seq", "BA_AAAAAAAA", "W1", "W1_GEX", "gex")
-                             + rows("CITE-Seq", "BA_AAAAAAAA", "W1", "W1_GEX", "ab"), "listed as both")
-        self.assert_rejected(rows(script.FLEX, "BA_AAAAAAAA", "P1", "POOL1", "gex"), "no probe_barcode_id")
+        self.assert_rejected(rows("CITE-Seq", "BA_AAAAAAAA", "W1", "W1_GEX", "GEX")
+                             + rows("CITE-Seq", "BA_AAAAAAAA", "W1", "W1_GEX", "ADT"), "listed as both")
+        self.assert_rejected(rows(script.FLEX, "BA_AAAAAAAA", "P1", "POOL1", "GEX"), "no probe_barcode_id")
         # The app's Bioassay rules across a GEM well's libraries
-        self.assert_rejected(rows("scRNA-Seq", "BA_AAAAAAAA", "W1", "W1_GEX", "gex")
-                             + rows("CITE-Seq", "BA_BBBBBBBB", "W1", "W1_ADT", "ab"), "give both experimental_strategy CITE-Seq")
-        self.assert_rejected(rows("scRNA-Seq", "BA_AAAAAAAA", "W1", "W1_GEX", "gex")
-                             + rows("scTCR-Seq", "BA_AAAAAAAA", "W1", "W1_TCR", "vdj"), "has the GEX Bioassay_ID")
-        self.assert_rejected(rows("scTCR-Seq", "BA_BBBBBBBB", "W1", "W1_TCR", "vdj")
-                             + rows("scBCR-Seq", "BA_BBBBBBBB", "W1", "W1_BCR", "vdj"), "share the Bioassay_ID")
+        self.assert_rejected(rows("scRNA-Seq", "BA_AAAAAAAA", "W1", "W1_GEX", "GEX")
+                             + rows("CITE-Seq", "BA_BBBBBBBB", "W1", "W1_ADT", "ADT"), "give both experimental_strategy CITE-Seq")
+        self.assert_rejected(rows("scRNA-Seq", "BA_AAAAAAAA", "W1", "W1_GEX", "GEX")
+                             + rows("scTCR-Seq", "BA_AAAAAAAA", "W1", "W1_TCR", "VDJ-T"), "has the GEX Bioassay_ID")
+        self.assert_rejected(rows("scTCR-Seq", "BA_BBBBBBBB", "W1", "W1_TCR", "VDJ-T")
+                             + rows("scBCR-Seq", "BA_BBBBBBBB", "W1", "W1_BCR", "VDJ-B"), "share the Bioassay_ID")
         # Two Flex pools that reuse one library_pool_id
-        self.assert_rejected(rows(script.FLEX, "BA_AAAAAAAA", "POOL1", "B1POOL", "gex", "BC001")
-                             + rows(script.FLEX, "BA_BBBBBBBB", "POOL1", "B2POOL", "gex", "BC003"), "reused for two pools")
-        self.assert_rejected(rows(script.FLEX, "BA_AAAAAAAA", "P1", "POOL1", "gex", "BC001")
-                             + rows(script.FLEX, "BA_BBBBBBBB", "P1", "POOL1", "gex", "BC002", probe_set="other"),
+        self.assert_rejected(rows(script.FLEX, "BA_AAAAAAAA", "POOL1", "B1POOL", "GEX", "BC001")
+                             + rows(script.FLEX, "BA_BBBBBBBB", "POOL1", "B2POOL", "GEX", "BC003"), "reused for two pools")
+        self.assert_rejected(rows(script.FLEX, "BA_AAAAAAAA", "P1", "POOL1", "GEX", "BC001")
+                             + rows(script.FLEX, "BA_BBBBBBBB", "P1", "POOL1", "GEX", "BC002", probe_set="other"),
                              "names several probe sets")
-        self.assert_rejected(rows(script.FLEX, "BA_AAAAAAAA", "P1", "POOL1", "gex", "BC001", probe_set=""),
+        self.assert_rejected(rows(script.FLEX, "BA_AAAAAAAA", "P1", "POOL1", "GEX", "BC001", probe_set=""),
                              "every row needs a probe_set")
         self.assert_rejected(rows("scRNA-Seq", "BA_AAAAAAAA", "", "LIB1"), "has no library_pool_id")
         bad_name = rows("scRNA-Seq", "BA_AAAAAAAA", "W1", "LIB1")
         bad_name[0]["file_name"] = "LIB1_R1.fastq.gz"
         self.assert_rejected(bad_name, "10x/bcl2fastq pattern")
-        self.assert_rejected(rows("CITE-Seq", "BA_AAAAAAAA", "W1", "W1_ADT", "ab"), "no GEX library")
+        self.assert_rejected(rows("CITE-Seq", "BA_AAAAAAAA", "W1", "W1_ADT", "ADT"), "no GEX library")
         self.assert_rejected(rows("scRNA-Seq", "BA_AAAAAAAA", "W1", "LIB1"), "needs --transcriptome",
                              refs={**REFS, "transcriptome": ""})
         self.assert_rejected(rows("RNA-Seq", "BA_ZZZZZZZZ", "", "RNA1"), "no 10x single-cell rows")
+        self.assert_rejected(rows("CITE-Seq", "BA_AAAAAAAA", "W1", "W1_GEX", ""), "library_type '' is not valid")
+        self.assert_rejected(rows("CITE-Seq", "BA_AAAAAAAA", "W1", "W1_GEX", "VDJ-T"), "library_type 'VDJ-T' is not valid")
         self.assert_rejected(rows("scRNA-Seq", "BA_AAAAAAAA", "W1_BA_AAAAAAAA", "LIB1"), "library_pool_id must not contain")
         with self.assertRaises(click.ClickException):
             options(rows("scRNA-Seq", "BA_AAAAAAAA", "W1", "LIB1"), pools=("W9",))
@@ -158,7 +160,7 @@ class TestMakeOptions(unittest.TestCase):
 
 class TestCommand(unittest.TestCase):
     def test_writes_tsv(self):
-        manifest = rows("scRNA-Seq", "BA_AAAAAAAA", "W1", "LIB1", "gex")
+        manifest = rows("scRNA-Seq", "BA_AAAAAAAA", "W1", "LIB1", "GEX")
         header = list(manifest[0])
         text = "\t".join(header) + "\n" + "".join(
             "\t".join(r[c] for c in header) + "\n" for r in manifest)
