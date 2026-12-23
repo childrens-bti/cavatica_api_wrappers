@@ -40,7 +40,7 @@ class TestMakeOptions(unittest.TestCase):
         self.assertEqual(row["fastqs"], ",".join(fastqs("LIB1")))
         self.assertEqual(row["transcriptome"], REFS["transcriptome"])
         self.assertEqual((row["samples"], row["vdj_reference"], row["probe_set"]), ("", "", ""))
-        self.assertEqual((row["app"], row["output_basename"]), (APP, "itt-1001"))
+        self.assertEqual((row["app"], row["output_basename"], row["task_label"]), (APP, "itt-1001", "W1"))
 
     def test_gex_topup(self):
         (row,) = options(rows("scRNA-Seq", "BA_AAAAAAAA", "W1", "LIB1")
@@ -151,6 +151,7 @@ class TestMakeOptions(unittest.TestCase):
         self.assert_rejected(rows("scRNA-Seq", "BA_AAAAAAAA", "W1", "LIB1"), "needs --transcriptome",
                              refs={**REFS, "transcriptome": ""})
         self.assert_rejected(rows("RNA-Seq", "BA_ZZZZZZZZ", "", "RNA1"), "no 10x single-cell rows")
+        self.assert_rejected(rows("scRNA-Seq", "BA_AAAAAAAA", "W1_BA_AAAAAAAA", "LIB1"), "library_pool_id must not contain")
         with self.assertRaises(click.ClickException):
             options(rows("scRNA-Seq", "BA_AAAAAAAA", "W1", "LIB1"), pools=("W9",))
 
@@ -169,8 +170,8 @@ class TestCommand(unittest.TestCase):
                 "--transcriptome", REFS["transcriptome"], "--demo"])
         self.assertEqual(result.exit_code, 0, result.output)
         lines = result.stdout.splitlines()
-        self.assertEqual(lines[0], "app\toutput_basename\tlibraries\tfastqs\ttranscriptome")
-        self.assertEqual(lines[1].split("\t")[2], "gex:LIB1=BA_AAAAAAAA")
+        self.assertEqual(lines[0], "app\toutput_basename\ttask_label\tlibraries\tfastqs\ttranscriptome")
+        self.assertEqual(lines[1].split("\t")[2:4], ["W1", "gex:LIB1=BA_AAAAAAAA"])
 
     def test_baid_in_basename_rejected(self):
         result = CliRunner().invoke(script.make_cellranger_options, [

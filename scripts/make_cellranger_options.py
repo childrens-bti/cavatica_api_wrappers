@@ -11,6 +11,8 @@ libraries, samples and fastqs inputs filled in from the manifest:
     as BC001+AB001 pairs when every sample has one GEX and one antibody barcode
   - fastqs: the pool's FASTQ file names
   - probe_set (Flex): the probe set CSV the pool's rows name in probe_set
+  - task_label: the library_pool_id, which create_task_from_wf_cwl.py appends to
+    the task name so a batch's tasks can be told apart (it is not an app input)
 
 It stops on anything the app would refuse, so tasks are not created that fail on
 CAVATICA. Rows that are not FASTQs (file_format) are left out.
@@ -34,7 +36,7 @@ LIBRARY_TYPES = ("gex", "ab", "vdj_t", "vdj_b")
 FASTQ_RE = re.compile(r"^(.+)_S[0-9]+(_L[0-9]{3})?_[RI][0-9]_001\.fastq(\.gz)?$")
 REQUIRED_COLUMNS = ("Bioassay_ID", "experimental_strategy", "library_pool_id", "file_name")
 COLUMNS = (
-    "app", "output_basename", "libraries", "samples", "fastqs", "transcriptome",
+    "app", "output_basename", "task_label", "libraries", "samples", "fastqs", "transcriptome",
     "probe_set", "feature_reference", "vdj_reference",
 )
 
@@ -229,11 +231,16 @@ def make_options(manifest_rows, app, output_basename, refs, pools=()):
             if not row[column]:
                 raise click.ClickException(f"{row['file_name'] or 'a row'} has no {column}")
         by_pool[row["library_pool_id"]].append(row)
+    for pool in by_pool:
+        # The pool ID goes into the task name, where task_validator.py reads BAIDs.
+        if re.search(r"BA_[A-Za-z0-9]{8}", pool):
+            raise click.ClickException(f"library_pool_id must not contain a Bioassay ID: {pool}")
     unknown = sorted(set(pools) - set(by_pool))
     if unknown:
         raise click.ClickException(f"library_pool_id(s) not in the manifest: {', '.join(unknown)}")
     return [
-        {"app": app, "output_basename": output_basename, **pool_options(pool, by_pool[pool], refs)}
+        {"app": app, "output_basename": output_basename, "task_label": pool,
+         **pool_options(pool, by_pool[pool], refs)}
         for pool in sorted(by_pool)
         if not pools or pool in pools
     ]

@@ -152,7 +152,7 @@ Options:
 
 #### The Options File
 
-The options file is a tsv file with column names corresponding to workflow inputs. It also requires an "app" column which is the app id for the app found in Cavatica; app ids will be in the form "project_creator/project_name/app_name/revision #". If an input is found in the options file, the values in that column will be used when creating draft tasks and will override any default or suggested values for that input. For example, if a workflow has an input `reference_fasta`, the values listed in the `reference_fasta` column in the input file will be used and the default value in the workflow will not.
+The options file is a tsv file with column names corresponding to workflow inputs. It also requires an "app" column which is the app id for the app found in Cavatica; app ids will be in the form "project_creator/project_name/app_name/revision #". If an input is found in the options file, the values in that column will be used when creating draft tasks and will override any default or suggested values for that input. For example, if a workflow has an input `reference_fasta`, the values listed in the `reference_fasta` column in the input file will be used and the default value in the workflow will not. An optional `task_label` column is not a workflow input: its value is appended to the task name (`<app>_<date>_<output_basename>_<task_label>`) so tasks that share an `output_basename` can be told apart in CAVATICA. It must not contain a BAID, since `task_validator.py` reads BAIDs from task names.
 
 Example options file
 
@@ -192,6 +192,7 @@ python scripts/run_tasks.py \
 - `libraries`: one `<type>:<FASTQ prefix>=<Bioassay_ID>` per FASTQ prefix, with the type from `experimental_strategy` and `feature_type` (`gex`, `ab`, `vdj_t`, `vdj_b`); no Bioassay IDs in a Flex pool
 - `samples` (Flex): one `<Bioassay_ID>=<probe barcode>[|...]` per Bioassay, as `BC001+AB001` pairs when every sample has one GEX and one antibody barcode
 - `fastqs`: the pool's FASTQ file names
+- `task_label`: the `library_pool_id`, so each task is named `cellranger-count_<date>_<itt-id>_<library_pool_id>` (see above)
 - `probe_set` (Flex): the probe set CSV named in the pool's `probe_set` column, as a CAVATICA file name (`.csv` is added when the value has no `.csv`, `.csv.gz` or `.csv.zst` extension), so a 10x probe set with custom probes added only needs its file uploaded to the project and named in the manifest
 - the other references the pool needs, from the options below
 
