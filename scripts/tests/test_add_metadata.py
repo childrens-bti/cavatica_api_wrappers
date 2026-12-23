@@ -85,6 +85,21 @@ class TestPrepareManifest(unittest.TestCase):
         )
         self.assertEqual(self.row(df, "BA_TCR00001")["chain_type"], "TCRa;TCRb")
 
+    def test_top_up_from_another_sequencing_run_merges(self):
+        # A GEX top-up and an ADT library sequenced in other batches and delivered
+        # to other folders are still one Bioassay.
+        header = HEADER + ("sequencing_batch", "instrument_model", "aws_s3_path")
+        df = script.prepare_manifest(manifest(tsv(
+            header,
+            ("BA_CITE0001", "P_1", "CITE-Seq", "GEX", "gex", "", "", "", "W1_GEX_R1.fastq.gz", "B1", "NovaSeq 6000", "s3://b/b1/"),
+            ("BA_CITE0001", "P_1", "CITE-Seq", "GEX", "gex", "", "", "", "W1_GEX_TOPUP_R1.fastq.gz", "B2", "NovaSeq X", "s3://b/b2/"),
+            ("BA_CITE0001", "P_1", "CITE-Seq", "ADT", "ab", "", "", "", "W1_ADT_R1.fastq.gz", "B2", "NovaSeq X", "s3://b/b2_adt/"),
+        )))
+        row = self.row(df, "BA_CITE0001")
+        self.assertEqual(row["sequencing_batch"], "B1;B2")
+        self.assertEqual(row["instrument_model"], "NovaSeq 6000;NovaSeq X")
+        self.assertEqual(row["aws_s3_path"], "s3://b/b1/;s3://b/b2/;s3://b/b2_adt/")
+
     def test_single_cell_conflict_outside_library_columns_still_fails(self):
         with self.assertRaisesRegex(ValueError, "BA_CITE0001"):
             self.prepare(

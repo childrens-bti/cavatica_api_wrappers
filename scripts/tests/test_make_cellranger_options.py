@@ -12,17 +12,20 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import make_cellranger_options as script
 
 APP = "division/project/cellranger-count/1"
-REFS = {"transcriptome": "refdata-gex-GRCh38-2024-A", "probe_set": "probes.csv",
+REFS = {"transcriptome": "refdata-gex-GRCh38-2024-A",
         "feature_reference": "features.csv", "vdj_reference": "refdata-vdj"}
+PROBES = "Chromium_Human_Transcriptome_Probe_Set_v1.1.0_GRCh38-2024-A"
 
 
 def fastqs(prefix):
     return [f"{prefix}_S1_L001_R1_001.fastq.gz", f"{prefix}_S1_L001_R2_001.fastq.gz"]
 
 
-def rows(strategy, baid, pool, prefix, feature_type="", probe_barcode_id=""):
+def rows(strategy, baid, pool, prefix, feature_type="", probe_barcode_id="", **extra):
+    probe_set = PROBES if strategy == script.FLEX else ""
     return [{"Bioassay_ID": baid, "experimental_strategy": strategy, "library_pool_id": pool,
-             "file_name": f, "feature_type": feature_type, "probe_barcode_id": probe_barcode_id}
+             "file_name": f, "file_format": "FASTQ", "feature_type": feature_type,
+             "probe_barcode_id": probe_barcode_id, "probe_set": probe_set, **extra}
             for f in fastqs(prefix)]
 
 
@@ -76,7 +79,7 @@ class TestMakeOptions(unittest.TestCase):
         self.assertEqual(row["libraries"], "gex:POOL1")
         self.assertEqual(row["samples"], "BA_AAAAAAAA=BC001,BA_BBBBBBBB=BC002|BC003")
         self.assertEqual(row["fastqs"], ",".join(fastqs("POOL1")))
-        self.assertEqual(row["probe_set"], REFS["probe_set"])
+        self.assertEqual(row["probe_set"], f"{PROBES}.csv")
 
     def test_flex_ab_paired(self):
         (row,) = options(rows(script.FLEX, "BA_AAAAAAAA", "P1", "POOL1", "gex", "BC001")
@@ -92,6 +95,20 @@ class TestMakeOptions(unittest.TestCase):
                          + rows(script.FLEX, "BA_AAAAAAAA", "P1", "POOL1", "gex", "BC002")
                          + rows(script.FLEX, "BA_AAAAAAAA", "P1", "POOL1_ADT", "ab", "AB001"))
         self.assertEqual(row["samples"], "BA_AAAAAAAA=BC001|BC002")
+
+    def test_flex_topup_and_custom_probe_set(self):
+        custom = f"{PROBES}_custom_v1.csv"
+        (row,) = options(rows(script.FLEX, "BA_AAAAAAAA", "P1", "POOL1", "gex", "bc001", probe_set=custom)
+                         + rows(script.FLEX, "BA_AAAAAAAA", "P1", "POOL1_TOPUP", "gex", "bc001", probe_set=custom))
+        self.assertEqual(row["libraries"], "gex:POOL1,gex:POOL1_TOPUP")
+        self.assertEqual(row["samples"], "BA_AAAAAAAA=BC001")
+        self.assertEqual(row["probe_set"], custom)
+
+    def test_non_fastq_rows_ignored(self):
+        bam = rows("scRNA-Seq", "BA_AAAAAAAA", "W1", "LIB1")[:1]
+        bam[0].update(file_name="LIB1_possorted_genome_bam.bam", file_format="BAM")
+        (row,) = options(bam + rows("scRNA-Seq", "BA_AAAAAAAA", "W1", "LIB1"))
+        self.assertEqual(row["fastqs"], ",".join(fastqs("LIB1")))
 
     def test_other_strategies_ignored(self):
         (row,) = options(rows("RNA-Seq", "BA_ZZZZZZZZ", "", "RNA1")
@@ -111,6 +128,21 @@ class TestMakeOptions(unittest.TestCase):
         self.assert_rejected(rows("CITE-Seq", "BA_AAAAAAAA", "W1", "W1_GEX", "gex")
                              + rows("CITE-Seq", "BA_AAAAAAAA", "W1", "W1_GEX", "ab"), "listed as both")
         self.assert_rejected(rows(script.FLEX, "BA_AAAAAAAA", "P1", "POOL1", "gex"), "no probe_barcode_id")
+        # The app's Bioassay rules across a GEM well's libraries
+        self.assert_rejected(rows("scRNA-Seq", "BA_AAAAAAAA", "W1", "W1_GEX", "gex")
+                             + rows("CITE-Seq", "BA_BBBBBBBB", "W1", "W1_ADT", "ab"), "give both experimental_strategy CITE-Seq")
+        self.assert_rejected(rows("scRNA-Seq", "BA_AAAAAAAA", "W1", "W1_GEX", "gex")
+                             + rows("scTCR-Seq", "BA_AAAAAAAA", "W1", "W1_TCR", "vdj"), "has the GEX Bioassay_ID")
+        self.assert_rejected(rows("scTCR-Seq", "BA_BBBBBBBB", "W1", "W1_TCR", "vdj")
+                             + rows("scBCR-Seq", "BA_BBBBBBBB", "W1", "W1_BCR", "vdj"), "share the Bioassay_ID")
+        # Two Flex pools that reuse one library_pool_id
+        self.assert_rejected(rows(script.FLEX, "BA_AAAAAAAA", "POOL1", "B1POOL", "gex", "BC001")
+                             + rows(script.FLEX, "BA_BBBBBBBB", "POOL1", "B2POOL", "gex", "BC003"), "reused for two pools")
+        self.assert_rejected(rows(script.FLEX, "BA_AAAAAAAA", "P1", "POOL1", "gex", "BC001")
+                             + rows(script.FLEX, "BA_BBBBBBBB", "P1", "POOL1", "gex", "BC002", probe_set="other"),
+                             "names several probe sets")
+        self.assert_rejected(rows(script.FLEX, "BA_AAAAAAAA", "P1", "POOL1", "gex", "BC001", probe_set=""),
+                             "every row needs a probe_set")
         self.assert_rejected(rows("scRNA-Seq", "BA_AAAAAAAA", "", "LIB1"), "has no library_pool_id")
         bad_name = rows("scRNA-Seq", "BA_AAAAAAAA", "W1", "LIB1")
         bad_name[0]["file_name"] = "LIB1_R1.fastq.gz"

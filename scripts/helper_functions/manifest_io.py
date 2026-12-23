@@ -73,11 +73,17 @@ def read_manifest(content, source):
         reader = csv.DictReader(StringIO(content), delimiter=delimiter)
         if not reader.fieldnames:
             raise click.ClickException("Manifest has no header")
-        rows = [
-            {key.strip(): (value or "").strip() for key, value in row.items()}
-            for row in reader
-            if any((value or "").strip() for value in row.values())
-        ]
+        rows = []
+        for row in reader:
+            # csv puts the fields of a row longer than the header under None
+            # (e.g. an Excel export's trailing delimiter).
+            extra = row.pop(None, None)
+            if extra and any((value or "").strip() for value in extra):
+                raise click.ClickException(
+                    f"Manifest line {reader.line_num} has more fields than its header: {source}"
+                )
+            if any((value or "").strip() for value in row.values()):
+                rows.append({key.strip(): (value or "").strip() for key, value in row.items()})
     except csv.Error as exc:
         raise click.ClickException(f"Could not parse manifest {source}: {exc}") from exc
     if not rows:

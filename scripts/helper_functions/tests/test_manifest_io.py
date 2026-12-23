@@ -13,6 +13,13 @@ from helper_functions import manifest_io
 
 
 class TestManifestIO(unittest.TestCase):
+    def test_rows_longer_than_the_header(self):
+        # An empty trailing field (Excel export) is ignored; a real extra value is an error.
+        rows = manifest_io.read_manifest("a,b\n1,2,\n", "m.csv")
+        self.assertEqual(rows, [{"a": "1", "b": "2"}])
+        with self.assertRaisesRegex(click.ClickException, "line 2 has more fields"):
+            manifest_io.read_manifest("a,b\n1,2,3\n", "m.csv")
+
     def test_local_input_requires_demo_and_handles_utf8_bom(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "manifest.tsv"

@@ -10,6 +10,10 @@ libraries, samples and fastqs inputs filled in from the manifest:
   - samples (Flex): one <Bioassay_ID>=<probe barcode>[|...] per Cell Ranger sample,
     as BC001+AB001 pairs when every sample has one GEX and one antibody barcode
   - fastqs: the pool's FASTQ file names
+  - probe_set (Flex): the probe set CSV the pool's rows name in probe_set
+
+It stops on anything the app would refuse, so tasks are not created that fail on
+CAVATICA. Rows that are not FASTQs (file_format) are left out.
 """
 
 from collections import defaultdict
@@ -67,7 +71,7 @@ def flex_samples(pool, rows, has_ab):
     """The samples input of a Flex pool: probe barcodes per Bioassay ID."""
     barcodes = defaultdict(lambda: {"gex": [], "ab": []})
     for row in rows:
-        barcode = row.get("probe_barcode_id", "")
+        barcode = row.get("probe_barcode_id", "").upper()
         if not barcode:
             raise click.ClickException(f"Flex pool {pool}: {row['file_name']} has no probe_barcode_id")
         found = barcodes[row["Bioassay_ID"]][library_type(row)]
@@ -79,6 +83,9 @@ def flex_samples(pool, rows, has_ab):
     # Pair each sample's GEX and antibody barcode only when that is unambiguous;
     # otherwise list the GEX barcodes and let Cell Ranger pair them.
     paired = has_ab and all(len(f["gex"]) == 1 and len(f["ab"]) == 1 for f in barcodes.values())
+    if has_ab and not paired:
+        click.echo(f"Flex pool {pool}: not every sample has one GEX and one antibody probe barcode, "
+                   "so the antibody barcodes are left out and Cell Ranger pairs them", err=True)
     samples = []
     for baid in sorted(barcodes):
         found = barcodes[baid]
@@ -87,6 +94,65 @@ def flex_samples(pool, rows, has_ab):
         else:
             samples.append(f"{baid}={'|'.join(sorted(found['gex']))}")
     return samples
+
+
+def probe_set_file(pool, rows):
+    """The probe set CSV of a Flex pool: its probe_set value, as a CAVATICA file name."""
+    names = {row.get("probe_set", "").strip() for row in rows}
+    if "" in names:
+        raise click.ClickException(f"Flex pool {pool}: every row needs a probe_set")
+    if len(names) > 1:
+        raise click.ClickException(
+            f"Flex pool {pool} names several probe sets ({', '.join(sorted(names))}); "
+            "one Cell Ranger run takes one"
+        )
+    name = names.pop()
+    return name if name.endswith((".csv", ".csv.gz", ".csv.zst")) else f"{name}.csv"
+
+
+def check_bioassays(pool, prefixes):
+    """The app's rules for Bioassay IDs across a GEM well's libraries."""
+    baids = {}
+    for lib_type, baid in prefixes.values():
+        baids.setdefault(lib_type, set()).add(baid)
+    # A library topped up under another prefix is one Bioassay.
+    for lib_type, found in baids.items():
+        if len(found) > 1:
+            raise click.ClickException(
+                f"library_pool_id {pool}: the {lib_type} libraries have several Bioassay_IDs "
+                f"({', '.join(sorted(found))}); one GEM well has one {lib_type} library"
+            )
+    ba = {lib_type: found.pop() for lib_type, found in baids.items()}
+    if "ab" in ba and ba["ab"] != ba.get("gex"):
+        raise click.ClickException(
+            f"library_pool_id {pool}: the GEX ({ba.get('gex')}) and antibody ({ba['ab']}) libraries "
+            "need one Bioassay_ID; give both experimental_strategy CITE-Seq"
+        )
+    for lib_type in ("vdj_t", "vdj_b"):
+        if lib_type in ba and ba[lib_type] == ba.get("gex"):
+            raise click.ClickException(
+                f"library_pool_id {pool}: the {lib_type} library has the GEX Bioassay_ID {ba[lib_type]}"
+            )
+    if "vdj_t" in ba and ba["vdj_t"] == ba.get("vdj_b"):
+        raise click.ClickException(
+            f"library_pool_id {pool}: the vdj_t and vdj_b libraries share the Bioassay_ID {ba['vdj_t']}"
+        )
+
+
+def check_flex_prefixes(pool, rows, prefixes):
+    """A Flex top-up holds every sample of its library; two pools sharing a
+    library_pool_id do not."""
+    samples = defaultdict(set)
+    for row in rows:
+        samples[fastq_prefix(row["file_name"])].add(row["Bioassay_ID"])
+    for lib_type in LIBRARY_TYPES:
+        sets = {frozenset(samples[p]) for p, (t, _) in prefixes.items() if t == lib_type}
+        if len(sets) > 1:
+            names = ", ".join(sorted(p for p, (t, _) in prefixes.items() if t == lib_type))
+            raise click.ClickException(
+                f"Flex pool {pool}: the {lib_type} FASTQ prefixes {names} hold different samples, "
+                "so they are not one library and its top-ups; is library_pool_id reused for two pools?"
+            )
 
 
 def pool_options(pool, rows, refs):
@@ -116,14 +182,10 @@ def pool_options(pool, rows, refs):
         raise click.ClickException(f"library_pool_id {pool} has an antibody library but no GEX library")
     if flex and types & {"vdj_t", "vdj_b"}:
         raise click.ClickException(f"Flex pool {pool} has VDJ libraries; Cell Ranger does not support that")
-    # A library topped up under another prefix is one Bioassay.
-    for lib_type in types:
-        baids = {baid for t, baid in prefixes.values() if t == lib_type}
-        if len(baids) > 1:
-            raise click.ClickException(
-                f"library_pool_id {pool}: the {lib_type} libraries have several Bioassay_IDs "
-                f"({', '.join(sorted(baids))}); one GEM well has one {lib_type} library"
-            )
+    if flex:
+        check_flex_prefixes(pool, rows, prefixes)
+    else:
+        check_bioassays(pool, prefixes)
 
     libraries = [
         f"{lib_type}:{prefix}" + (f"={baid}" if baid else "")
@@ -136,9 +198,9 @@ def pool_options(pool, rows, refs):
         "samples": ",".join(flex_samples(pool, rows, "ab" in types)) if flex else "",
         "fastqs": ",".join(sorted(fastqs)),
     }
+    options["probe_set"] = probe_set_file(pool, rows) if flex else ""
     needed = {
         "transcriptome": "gex" in types,
-        "probe_set": flex,
         "feature_reference": "ab" in types,
         "vdj_reference": bool(types & {"vdj_t", "vdj_b"}),
     }
@@ -151,7 +213,11 @@ def pool_options(pool, rows, refs):
 
 def make_options(manifest_rows, app, output_basename, refs, pools=()):
     """Options rows for every Cell Ranger run (library_pool_id) in a manifest."""
-    rows = [row for row in manifest_rows if row.get("experimental_strategy") in SINGLE_CELL_STRATEGIES]
+    rows = [
+        row for row in manifest_rows
+        if row.get("experimental_strategy") in SINGLE_CELL_STRATEGIES
+        and row.get("file_format", "FASTQ").upper() in ("FASTQ", "")
+    ]
     if not rows:
         raise click.ClickException("Manifest has no 10x single-cell rows")
     missing = [column for column in REQUIRED_COLUMNS if column not in rows[0]]
@@ -189,19 +255,18 @@ def write_options(options, out):
 @click.option("--output-basename", required=True,
               help="data-modeling project ID (e.g. itt-1001), never a Bioassay ID")
 @click.option("--transcriptome", default="", help="Cell Ranger reference name in the project")
-@click.option("--probe-set", default="", help="Flex probe set CSV name in the project")
 @click.option("--feature-reference", default="", help="Antibody feature reference CSV name in the project")
 @click.option("--vdj-reference", default="", help="Cell Ranger VDJ reference name in the project")
 @click.option("--pool", "pools", multiple=True, help="Only this library_pool_id (repeatable)")
 @click.option("--out", type=click.File("w"), default="-", help="Options TSV to write (default: stdout)")
 @click.option("--demo", is_flag=True, help="Allow a local manifest file")
-def make_cellranger_options(manifest, app, output_basename, transcriptome, probe_set,
+def make_cellranger_options(manifest, app, output_basename, transcriptome,
                             feature_reference, vdj_reference, pools, out, demo):
     """Write a cellranger-cwl options TSV, one row per library_pool_id, from a manifest."""
     if re.search(r"BA_[A-Za-z0-9]{8}", output_basename):
         raise click.ClickException("--output-basename must not contain a Bioassay ID")
-    refs = {"transcriptome": transcriptome, "probe_set": probe_set,
-            "feature_reference": feature_reference, "vdj_reference": vdj_reference}
+    refs = {"transcriptome": transcriptome, "feature_reference": feature_reference,
+            "vdj_reference": vdj_reference}
     rows = read_manifest(load_input(manifest, demo=demo), manifest)
     options = make_options(rows, app, output_basename, refs, pools)
     write_options(options, out)

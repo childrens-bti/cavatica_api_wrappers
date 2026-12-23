@@ -192,7 +192,8 @@ python scripts/run_tasks.py \
 - `libraries`: one `<type>:<FASTQ prefix>=<Bioassay_ID>` per FASTQ prefix, with the type from `experimental_strategy` and `feature_type` (`gex`, `ab`, `vdj_t`, `vdj_b`); no Bioassay IDs in a Flex pool
 - `samples` (Flex): one `<Bioassay_ID>=<probe barcode>[|...]` per Bioassay, as `BC001+AB001` pairs when every sample has one GEX and one antibody barcode
 - `fastqs`: the pool's FASTQ file names
-- the references the pool needs, from the options below
+- `probe_set` (Flex): the probe set CSV named in the pool's `probe_set` column, as a CAVATICA file name (`.csv` is added when the value has no `.csv`, `.csv.gz` or `.csv.zst` extension), so a 10x probe set with custom probes added only needs its file uploaded to the project and named in the manifest
+- the other references the pool needs, from the options below
 
 ```bash
 python scripts/make_cellranger_options.py \
@@ -200,15 +201,26 @@ python scripts/make_cellranger_options.py \
   --app <division>/<project>/cellranger-count/<revision> \
   --output-basename <itt-id> \
   --transcriptome refdata-gex-GRCh38-2024-A \
-  --probe-set Chromium_Human_Transcriptome_Probe_Set_v1.1.0_GRCh38-2024-A.csv \
   --out params/<itt-id>_cellranger_options.tsv
 ```
 
-`--feature-reference` and `--vdj-reference` are needed for pools with antibody or V(D)J libraries, and `--pool` limits the output to some `library_pool_id`s. It stops if a pool mixes Flex with other strategies, a FASTQ prefix has two library types or Bioassay IDs, one library type of a GEM well has several Bioassay IDs, a Flex row has no `probe_barcode_id`, or a reference a pool needs is not given. Local manifests require `--demo`.
+`--feature-reference` and `--vdj-reference` are needed for pools with antibody or V(D)J libraries, and `--pool` limits the output to some `library_pool_id`s. Rows whose `file_format` is not FASTQ are left out. Local manifests require `--demo`.
+
+It stops, before any task is created, on a pool the app would refuse:
+- a pool that mixes Flex with other strategies, or a Flex pool with V(D)J libraries
+- a FASTQ prefix with two library types or Bioassay IDs, or more than one Bioassay ID for one library type of a GEM well
+- GEX and antibody libraries with different Bioassay IDs (both rows should be `CITE-Seq`), a V(D)J library with the GEX Bioassay ID, or TCR and BCR sharing one
+- an antibody library without a GEX library
+- Flex FASTQ prefixes of one library type that hold different samples (likely two pools sharing a `library_pool_id`), a Flex row without `probe_barcode_id`, or a pool whose rows name no or several probe sets
+- a reference a pool needs that is not given
+
+Several samples in one GEM well (cell hashing, pooled donors) are not supported by the app; such a pool stops with "listed as both".
+
+Commit the options TSV to `main` of the repository that holds the project's task inputs before validating: `task_validator.py` reads it from its GitHub main-branch URL.
 
 ## Validating created tasks against a manifest
 
-Run `scripts/task_validator.py` after running `scripts/create_task_from_wf_cwl.py` and before launching the draft tasks. It compares BAIDs across the full cohort manifest, the workflow options file, and the created task names. Include the bioassay's BAID in `output_basename` when preparing task inputs so it appears in the task name, or give them in `bioassay_id`, `samples` or `libraries` inputs (see below).
+Run `scripts/task_validator.py` after running `scripts/create_task_from_wf_cwl.py` and before launching the draft tasks. It compares BAIDs across the full cohort manifest, the workflow options file, and the created task names. Include the bioassay's BAID in `output_basename` when preparing task inputs so it appears in the task name, or give them in `samples` or `libraries` inputs (see below).
 
 Pass the task ID file written by the creation script to `--task_file`. For example, if tasks were created with `--out cohort`, use `cohort_task_ids.txt`. Use the same credentials profile used to create the tasks.
 

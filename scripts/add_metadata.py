@@ -59,6 +59,22 @@ LIBRARY_COLS = [
     "cDNA_read",
     "cDNA_read_offset",
 ]
+# Sequencing-run and delivery columns, which differ between a single-cell
+# Bioassay's libraries when they were sequenced or delivered separately: a top-up
+# from another run, or GEX, ADT and V(D)J libraries in their own folders. Merged
+# like LIBRARY_COLS.
+RUN_COLS = [
+    "sequencing_batch",
+    "sequencing_center",
+    "instrument_model",
+    "instrument_platform",
+    "file_source_platform",
+    "is_paired_end",
+    "is_adapter_trimmed",
+    "is_topoff",
+    "local_dir_path",
+    "aws_s3_path",
+]
 
 
 def merge_values(values):
@@ -74,7 +90,7 @@ def prepare_manifest(man_df):
     One metadata row per Bioassay_ID.
 
     Drops file-level columns and duplicate rows. For single-cell strategies
-    (MULTI_LIBRARY_STRATEGIES) the LIBRARY_COLS of a Bioassay's rows are merged
+    (MULTI_LIBRARY_STRATEGIES) the LIBRARY_COLS and RUN_COLS of a Bioassay's rows are merged
     (e.g. library_type "ADT;GEX"). Raises ValueError, writing the rows to
     Bioassay_ID_multiple_rows.tsv, if any Bioassay_ID still has several rows.
     """
@@ -82,7 +98,7 @@ def prepare_manifest(man_df):
 
     if "experimental_strategy" in man_df.columns:
         multi = man_df["experimental_strategy"].isin(MULTI_LIBRARY_STRATEGIES)
-        merge_cols = [c for c in LIBRARY_COLS if c in man_df.columns]
+        merge_cols = [c for c in LIBRARY_COLS + RUN_COLS if c in man_df.columns]
         if multi.any() and merge_cols:
             sc = man_df[multi].copy()
             merged = sc.groupby("Bioassay_ID", sort=False)[merge_cols].agg(merge_values)
