@@ -30,9 +30,10 @@ UNNEEDED_COLS = [
 
 # 10x single-cell strategies whose Bioassay can span several libraries or
 # probe barcodes, each with its own manifest rows: CITE-seq GEX + ADT, a Flex
-# sample with several probe barcodes or with GEX + ADT, a V(D)J library entered
-# once per chain. For these, library-level columns may differ within one
-# Bioassay_ID and are merged instead of failing the duplicate check.
+# sample with several probe barcodes or with GEX + ADT, a library and its
+# top-ups (and, in older manifests, a V(D)J library entered once per chain).
+# For these, library-level columns may differ within one Bioassay_ID and are
+# merged instead of failing the duplicate check.
 MULTI_LIBRARY_STRATEGIES = {
     "CITE-Seq",
     "10x Flex GEX",
@@ -43,6 +44,8 @@ MULTI_LIBRARY_STRATEGIES = {
 }
 LIBRARY_COLS = [
     "library_type",
+    # feature_type and chain_type are no longer in the single-cell templates;
+    # kept for older manifests that have them.
     "feature_type",
     "chain_type",
     "probe_barcode_id",

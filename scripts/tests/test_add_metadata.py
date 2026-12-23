@@ -79,6 +79,7 @@ class TestPrepareManifest(unittest.TestCase):
         self.assertEqual(self.row(df, "BA_FLEX0002")["probe_barcode_id"], "BC003")
 
     def test_vdj_chains_merge(self):
+        # Older manifests entered a V(D)J FASTQ once per chain (chain_type).
         df = self.prepare(
             ("BA_TCR00001", "P_1", "scTCR-Seq", "VDJ-T", "vdj", "TCRa", "", "", "W1_TCR_R1.fastq.gz"),
             ("BA_TCR00001", "P_1", "scTCR-Seq", "VDJ-T", "vdj", "TCRb", "", "", "W1_TCR_R1.fastq.gz"),
