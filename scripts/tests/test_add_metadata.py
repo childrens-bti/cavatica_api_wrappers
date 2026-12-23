@@ -134,7 +134,7 @@ class TestBaidFromFileName(unittest.TestCase):
             f"itt-1001_{task}.BA_ABCDEFGH.vdj_t_clonotypes.csv": "BA_ABCDEFGH",
             f"SR009023_{task}.BA_04XR33G7.flnc.IsoSeqX_bc02_5p--IsoSeqX_3p.merged.bam": "BA_04XR33G7",
             f"BA_12345678_{task}_web_summary.html": "BA_12345678",
-            f"itt-1001_{task}.multi_config.csv": None,
+            f"itt-1001_{task}.config.csv": None,
         }
         for name, baid in cases.items():
             with self.subTest(name=name):

@@ -185,6 +185,27 @@ python scripts/run_tasks.py \
   --output_basename aph17
 ```
 
+### Options files for cellranger-cwl
+
+`scripts/make_cellranger_options.py` writes the options TSV for cellranger-cwl's `cellranger_count` app from a data-modeling manifest, so its `libraries`, `samples` and `fastqs` inputs are not written by hand. It makes one row (one task) per `library_pool_id`, the GEM well or Flex pool Cell Ranger processes in one run, from the manifest's 10x single-cell rows (`scRNA-Seq`, `snRNA-Seq`, `CITE-Seq`, `scTCR-Seq`, `scBCR-Seq`, `10x Flex GEX`):
+
+- `libraries`: one `<type>:<FASTQ prefix>=<Bioassay_ID>` per FASTQ prefix, with the type from `experimental_strategy` and `feature_type` (`gex`, `ab`, `vdj_t`, `vdj_b`); no Bioassay IDs in a Flex pool
+- `samples` (Flex): one `<Bioassay_ID>=<probe barcode>[|...]` per Bioassay, as `BC001+AB001` pairs when every sample has one GEX and one antibody barcode
+- `fastqs`: the pool's FASTQ file names
+- the references the pool needs, from the options below
+
+```bash
+python scripts/make_cellranger_options.py \
+  --manifest https://raw.githubusercontent.com/<org>/<repo>/main/<itt-id>_IDs_assigned.tsv \
+  --app <division>/<project>/cellranger-count/<revision> \
+  --output-basename <itt-id> \
+  --transcriptome refdata-gex-GRCh38-2024-A \
+  --probe-set Chromium_Human_Transcriptome_Probe_Set_v1.1.0_GRCh38-2024-A.csv \
+  --out params/<itt-id>_cellranger_options.tsv
+```
+
+`--feature-reference` and `--vdj-reference` are needed for pools with antibody or V(D)J libraries, and `--pool` limits the output to some `library_pool_id`s. It stops if a pool mixes Flex with other strategies, a FASTQ prefix has two library types or Bioassay IDs, one library type of a GEM well has several Bioassay IDs, a Flex row has no `probe_barcode_id`, or a reference a pool needs is not given. Local manifests require `--demo`.
+
 ## Validating created tasks against a manifest
 
 Run `scripts/task_validator.py` after running `scripts/create_task_from_wf_cwl.py` and before launching the draft tasks. It compares BAIDs across the full cohort manifest, the workflow options file, and the created task names. Include the bioassay's BAID in `output_basename` when preparing task inputs so it appears in the task name, or give them in `bioassay_id`, `samples` or `libraries` inputs (see below).
@@ -195,7 +216,7 @@ By default, all tasks must have `DRAFT` status and both the manifest and options
 
 Pass the raw GitHub URL for the options CSV/TSV used to create the tasks to the required `--options_file` parameter. The validator extracts complete BAIDs from `output_basename` using the same regex as task names. Prefixes, suffixes, and multiple BAIDs are supported, such as `rerun_BA_12345678_corrected` or `paired_BA_12345678_BA_ABCDEFGH`. Every basename must contain at least one BAID, and each options row requires a separate task with exactly the same set of BAIDs; their order does not matter. All extracted BAIDs must belong to the manifest.
 
-Workflows that process several bioassays in one task can list them in `bioassay_id`, `samples` or `libraries` inputs instead, for example cellranger-cwl, whose `output_basename` is the data-modeling project ID: `cellranger_count` (`bioassay_id`), a Flex pool (`samples`, e.g. `BA_12345678=BC001,BA_ABCDEFGH=BC002`) or a CITE-seq/V(D)J run (`libraries`, e.g. `gex:W1_GEX=BA_12345678,vdj_t:W1_TCR=BA_ABCDEFGH`). When the options file has `bioassay_id`, `samples` or `libraries` columns, a row's BAID set is every BAID in its `output_basename` and those columns, so `output_basename` need not contain one (e.g. `itt-1001`). A task's BAID set is likewise read from its name plus its own `bioassay_id`, `samples` and `libraries` inputs, so the validator also catches a task whose inputs list different bioassays than its options row. The manifest's `Bioassay_ID` or `BAID` values must still be individual BAIDs. Local options files require `--demo`, just like local manifests.
+Workflows that process several bioassays in one task can list them in `samples` or `libraries` inputs instead, for example cellranger-cwl's `cellranger_count`, whose `output_basename` is the data-modeling project ID: a Flex pool (`samples`, e.g. `BA_12345678=BC001,BA_ABCDEFGH=BC002`) or a GEX, CITE-seq or V(D)J run (`libraries`, e.g. `gex:W1_GEX=BA_12345678,vdj_t:W1_TCR=BA_ABCDEFGH`). When the options file has `samples` or `libraries` columns, a row's BAID set is every BAID in its `output_basename` and those columns, so `output_basename` need not contain one (e.g. `itt-1001`). A task's BAID set is likewise read from its name plus its own `samples` and `libraries` inputs, so the validator also catches a task whose inputs list different bioassays than its options row. The manifest's `Bioassay_ID` or `BAID` values must still be individual BAIDs. Local options files require `--demo`, just like local manifests.
 
 For paired workflows, two tumors can share the same normal across separate options rows and tasks. Each task must contain its row's complete pair; a normal appearing in another task does not satisfy a missing normal in this task. Repeated options rows with the same BAID set require one distinct task each and produce a duplicate-row warning when matched.
 

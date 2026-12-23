@@ -1,0 +1,212 @@
+"""Write a cellranger-cwl options TSV from a data-modeling manifest.
+
+One task per Cell Ranger run: a manifest's 10x single-cell rows are grouped by
+library_pool_id (a GEM well or a Flex pool), and each group becomes one row of
+the options TSV for create_task_from_wf_cwl.py, with the cellranger_count app's
+libraries, samples and fastqs inputs filled in from the manifest:
+
+  - libraries: one <type>:<FASTQ prefix>[=<Bioassay_ID>] per FASTQ prefix, with the
+    type from experimental_strategy and feature_type (gex, ab, vdj_t, vdj_b)
+  - samples (Flex): one <Bioassay_ID>=<probe barcode>[|...] per Cell Ranger sample,
+    as BC001+AB001 pairs when every sample has one GEX and one antibody barcode
+  - fastqs: the pool's FASTQ file names
+"""
+
+from collections import defaultdict
+import csv
+import re
+import sys
+
+import click
+from helper_functions.manifest_io import load_input, read_manifest
+
+CONTEXT_SETTINGS = dict(help_option_names=["-h", "--help"])
+FLEX = "10x Flex GEX"
+SINGLE_CELL_STRATEGIES = (
+    "scRNA-Seq", "snRNA-Seq", "CITE-Seq", "scTCR-Seq", "scBCR-Seq", FLEX,
+)
+# Library types in the order cellranger-cwl writes them to the Cell Ranger config.
+LIBRARY_TYPES = ("gex", "ab", "vdj_t", "vdj_b")
+FASTQ_RE = re.compile(r"^(.+)_S[0-9]+(_L[0-9]{3})?_[RI][0-9]_001\.fastq(\.gz)?$")
+REQUIRED_COLUMNS = ("Bioassay_ID", "experimental_strategy", "library_pool_id", "file_name")
+COLUMNS = (
+    "app", "output_basename", "libraries", "samples", "fastqs", "transcriptome",
+    "probe_set", "feature_reference", "vdj_reference",
+)
+
+
+def library_type(row):
+    """The cellranger-cwl library type of a manifest row."""
+    strategy = row["experimental_strategy"]
+    if strategy == "scTCR-Seq":
+        return "vdj_t"
+    if strategy == "scBCR-Seq":
+        return "vdj_b"
+    feature_type = row.get("feature_type", "").lower()
+    if strategy in ("CITE-Seq", FLEX) and feature_type == "ab":
+        return "ab"
+    if feature_type in ("", "gex"):
+        return "gex"
+    raise click.ClickException(
+        f"{row['file_name']}: feature_type {row.get('feature_type')!r} is not valid for {strategy}"
+    )
+
+
+def fastq_prefix(file_name):
+    """Sample prefix of a 10x/bcl2fastq FASTQ name, as Cell Ranger reads it."""
+    match = FASTQ_RE.match(file_name)
+    if not match:
+        raise click.ClickException(
+            "FASTQ name does not follow the 10x/bcl2fastq pattern "
+            f"<prefix>_S<n>_L<nnn>_R1_001.fastq.gz: {file_name}"
+        )
+    return match.group(1)
+
+
+def flex_samples(pool, rows, has_ab):
+    """The samples input of a Flex pool: probe barcodes per Bioassay ID."""
+    barcodes = defaultdict(lambda: {"gex": [], "ab": []})
+    for row in rows:
+        barcode = row.get("probe_barcode_id", "")
+        if not barcode:
+            raise click.ClickException(f"Flex pool {pool}: {row['file_name']} has no probe_barcode_id")
+        found = barcodes[row["Bioassay_ID"]][library_type(row)]
+        if barcode not in found:
+            found.append(barcode)
+    for baid, found in barcodes.items():
+        if not found["gex"]:
+            raise click.ClickException(f"Flex pool {pool}: {baid} has no GEX probe barcode")
+    # Pair each sample's GEX and antibody barcode only when that is unambiguous;
+    # otherwise list the GEX barcodes and let Cell Ranger pair them.
+    paired = has_ab and all(len(f["gex"]) == 1 and len(f["ab"]) == 1 for f in barcodes.values())
+    samples = []
+    for baid in sorted(barcodes):
+        found = barcodes[baid]
+        if paired:
+            samples.append(f"{baid}={found['gex'][0]}+{found['ab'][0]}")
+        else:
+            samples.append(f"{baid}={'|'.join(sorted(found['gex']))}")
+    return samples
+
+
+def pool_options(pool, rows, refs):
+    """One options row (dict) for the rows of one library_pool_id."""
+    flex = {row["experimental_strategy"] == FLEX for row in rows}
+    if len(flex) > 1:
+        raise click.ClickException(
+            f"library_pool_id {pool} mixes {FLEX} rows with other strategies; "
+            "a Flex pool and a GEM well are separate Cell Ranger runs"
+        )
+    flex = flex.pop()
+
+    # FASTQ prefix -> (library type, Bioassay ID); a prefix is one library.
+    prefixes = {}
+    fastqs = set()
+    for row in rows:
+        prefix = fastq_prefix(row["file_name"])
+        lib = (library_type(row), "" if flex else row["Bioassay_ID"])
+        if prefixes.setdefault(prefix, lib) != lib:
+            raise click.ClickException(
+                f"library_pool_id {pool}: FASTQ prefix {prefix} is listed as both "
+                f"{prefixes[prefix]} and {lib} (type, Bioassay_ID)"
+            )
+        fastqs.add(row["file_name"])
+    types = {lib_type for lib_type, _ in prefixes.values()}
+    if "ab" in types and "gex" not in types:
+        raise click.ClickException(f"library_pool_id {pool} has an antibody library but no GEX library")
+    if flex and types & {"vdj_t", "vdj_b"}:
+        raise click.ClickException(f"Flex pool {pool} has VDJ libraries; Cell Ranger does not support that")
+    # A library topped up under another prefix is one Bioassay.
+    for lib_type in types:
+        baids = {baid for t, baid in prefixes.values() if t == lib_type}
+        if len(baids) > 1:
+            raise click.ClickException(
+                f"library_pool_id {pool}: the {lib_type} libraries have several Bioassay_IDs "
+                f"({', '.join(sorted(baids))}); one GEM well has one {lib_type} library"
+            )
+
+    libraries = [
+        f"{lib_type}:{prefix}" + (f"={baid}" if baid else "")
+        for lib_type in LIBRARY_TYPES
+        for prefix, (t, baid) in sorted(prefixes.items())
+        if t == lib_type
+    ]
+    options = {
+        "libraries": ",".join(libraries),
+        "samples": ",".join(flex_samples(pool, rows, "ab" in types)) if flex else "",
+        "fastqs": ",".join(sorted(fastqs)),
+    }
+    needed = {
+        "transcriptome": "gex" in types,
+        "probe_set": flex,
+        "feature_reference": "ab" in types,
+        "vdj_reference": bool(types & {"vdj_t", "vdj_b"}),
+    }
+    for ref, need in needed.items():
+        if need and not refs[ref]:
+            raise click.ClickException(f"library_pool_id {pool} needs --{ref.replace('_', '-')}")
+        options[ref] = refs[ref] if need else ""
+    return options
+
+
+def make_options(manifest_rows, app, output_basename, refs, pools=()):
+    """Options rows for every Cell Ranger run (library_pool_id) in a manifest."""
+    rows = [row for row in manifest_rows if row.get("experimental_strategy") in SINGLE_CELL_STRATEGIES]
+    if not rows:
+        raise click.ClickException("Manifest has no 10x single-cell rows")
+    missing = [column for column in REQUIRED_COLUMNS if column not in rows[0]]
+    if missing:
+        raise click.ClickException(f"Manifest is missing column(s): {', '.join(missing)}")
+    by_pool = defaultdict(list)
+    for row in rows:
+        for column in REQUIRED_COLUMNS:
+            if not row[column]:
+                raise click.ClickException(f"{row['file_name'] or 'a row'} has no {column}")
+        by_pool[row["library_pool_id"]].append(row)
+    unknown = sorted(set(pools) - set(by_pool))
+    if unknown:
+        raise click.ClickException(f"library_pool_id(s) not in the manifest: {', '.join(unknown)}")
+    return [
+        {"app": app, "output_basename": output_basename, **pool_options(pool, by_pool[pool], refs)}
+        for pool in sorted(by_pool)
+        if not pools or pool in pools
+    ]
+
+
+def write_options(options, out):
+    """Write the options TSV, leaving out columns no task uses."""
+    columns = [c for c in COLUMNS if any(row.get(c) for row in options)]
+    writer = csv.DictWriter(out, fieldnames=columns, delimiter="\t", extrasaction="ignore",
+                            lineterminator="\n")
+    writer.writeheader()
+    writer.writerows(options)
+
+
+@click.command(context_settings=CONTEXT_SETTINGS, no_args_is_help=True)
+@click.option("--manifest", required=True,
+              help="data-modeling manifest (GitHub main-branch URL; local CSV/TSV files require --demo)")
+@click.option("--app", required=True, help="cellranger_count app ID, e.g. division/project/cellranger-count/3")
+@click.option("--output-basename", required=True,
+              help="data-modeling project ID (e.g. itt-1001), never a Bioassay ID")
+@click.option("--transcriptome", default="", help="Cell Ranger reference name in the project")
+@click.option("--probe-set", default="", help="Flex probe set CSV name in the project")
+@click.option("--feature-reference", default="", help="Antibody feature reference CSV name in the project")
+@click.option("--vdj-reference", default="", help="Cell Ranger VDJ reference name in the project")
+@click.option("--pool", "pools", multiple=True, help="Only this library_pool_id (repeatable)")
+@click.option("--out", type=click.File("w"), default="-", help="Options TSV to write (default: stdout)")
+@click.option("--demo", is_flag=True, help="Allow a local manifest file")
+def make_cellranger_options(manifest, app, output_basename, transcriptome, probe_set,
+                            feature_reference, vdj_reference, pools, out, demo):
+    """Write a cellranger-cwl options TSV, one row per library_pool_id, from a manifest."""
+    if re.search(r"BA_[A-Za-z0-9]{8}", output_basename):
+        raise click.ClickException("--output-basename must not contain a Bioassay ID")
+    refs = {"transcriptome": transcriptome, "probe_set": probe_set,
+            "feature_reference": feature_reference, "vdj_reference": vdj_reference}
+    rows = read_manifest(load_input(manifest, demo=demo), manifest)
+    options = make_options(rows, app, output_basename, refs, pools)
+    write_options(options, out)
+    print(f"Wrote {len(options)} task row(s)", file=sys.stderr)
+
+
+if __name__ == "__main__":
+    make_cellranger_options()

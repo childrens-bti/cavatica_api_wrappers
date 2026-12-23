@@ -12,10 +12,10 @@ from helper_functions.manifest_io import load_input
 CONTEXT_SETTINGS = dict(help_option_names=["-h", "--help"])
 BAID_RE = re.compile(r"(?<![A-Za-z0-9])(BA_[A-Za-z0-9]{8})(?![A-Za-z0-9])")
 # Task inputs that hold a task's BAIDs when output_basename doesn't (e.g.
-# cellranger-cwl, whose output_basename is the data-modeling project ID):
-# bioassay_id (cellranger_count), samples (BA_X=BC001, one per sample in a Flex
-# pool) and libraries (gex:PREFIX=BA_X, one per library in a CITE-seq/VDJ run).
-BAID_INPUTS = ("bioassay_id", "samples", "libraries")
+# cellranger-cwl's cellranger_count, whose output_basename is the data-modeling
+# project ID): samples (BA_X=BC001, one per sample in a Flex pool) and libraries
+# (gex:PREFIX=BA_X, one per library in a GEX, CITE-seq or VDJ run).
+BAID_INPUTS = ("samples", "libraries")
 
 
 def runtime_failure(exc):
@@ -155,7 +155,7 @@ def task_input_baids(task):
 @click.option(
     "--options_file",
     required=True,
-    help="Workflow options main-branch URL with BAIDs in output_basename (or bioassay_id/samples/libraries columns); local CSV/TSV files require --demo",
+    help="Workflow options main-branch URL with BAIDs in output_basename (or samples/libraries columns); local CSV/TSV files require --demo",
 )
 @click.option(
     "--demo",
