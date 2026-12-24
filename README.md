@@ -190,7 +190,7 @@ python scripts/run_tasks.py \
 `scripts/make_cellranger_options.py` writes the options TSV for cellranger-cwl's `cellranger_count` app from a data-modeling manifest, so its `libraries`, `samples` and `fastqs` inputs are not written by hand. It makes one row (one task) per `library_pool_id`, the GEM well or Flex pool Cell Ranger processes in one run, from the manifest's 10x single-cell rows (`scRNA-Seq`, `snRNA-Seq`, `CITE-Seq`, `scTCR-Seq`, `scBCR-Seq`, `10x Flex GEX`):
 
 - `libraries`: one `<type>:<FASTQ prefix>=<Bioassay_ID>` per FASTQ prefix, with the type from `experimental_strategy` and `library_type` (GEX → `gex`, ADT → `ab`, scTCR-Seq → `vdj_t`, scBCR-Seq → `vdj_b`); no Bioassay IDs in a Flex pool
-- `samples` (Flex): one `<Bioassay_ID>=<probe barcode>[|...]` per Bioassay, as `BC001+AB001` pairs when every sample has one GEX and one antibody barcode
+- `samples` (Flex): one `<Bioassay_ID>=<probe barcode>[|...]` per Bioassay. In a pool with an antibody library, each GEX barcode is paired with its antibody barcode (`BC001+AB001`); a sample with several of each is paired by number (`BC001+AB001|BC002+AB002`)
 - `fastqs`: the pool's FASTQ file names
 - `task_label`: the `library_pool_id`, so each task is named `cellranger-count_<date>_<itt-id>_<library_pool_id>` (see above)
 - `probe_set` (Flex): the probe set CSV named in the pool's `probe_set` column, as a CAVATICA file name (`.csv` is added when the value has no `.csv`, `.csv.gz` or `.csv.zst` extension), so a 10x probe set with custom probes added only needs its file uploaded to the project and named in the manifest
@@ -213,6 +213,7 @@ It stops, before any task is created, on a pool the app would refuse:
 - GEX and antibody libraries with different Bioassay IDs (both rows should be `CITE-Seq`), a V(D)J library with the GEX Bioassay ID, or TCR and BCR sharing one
 - an antibody library without a GEX library
 - Flex FASTQ prefixes of one library type that hold different samples (likely two pools sharing a `library_pool_id`), a Flex row without `probe_barcode_id`, or a pool whose rows name no or several probe sets
+- Flex probe barcodes Cell Ranger 11 would refuse: a GEX row whose barcode isn't one GEX probe barcode (`BC001`, or a Flex v2 ID like `A-A01`), an antibody row whose barcode isn't `AB001`-style, one barcode for two samples, Flex v2 barcodes with an antibody library, or antibody barcodes the manifest doesn't pair unambiguously (a sample with no antibody barcode in an antibody pool, unequal numbers of GEX and antibody barcodes, or several with numbers that don't match)
 - a reference a pool needs that is not given
 
 Several samples in one GEM well (cell hashing, pooled donors) are not supported by the app; such a pool stops with "listed as both".

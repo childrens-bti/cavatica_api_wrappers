@@ -89,12 +89,47 @@ class TestMakeOptions(unittest.TestCase):
         self.assertEqual(row["libraries"], "gex:POOL1,ab:POOL1_ADT")
         self.assertEqual(row["samples"], "BA_AAAAAAAA=BC001+AB001,BA_BBBBBBBB=BC002+AB002")
 
-    def test_flex_ab_ambiguous_pairs(self):
-        # A sample with two GEX barcodes: Cell Ranger pairs them itself.
-        (row,) = options(rows(script.FLEX, "BA_AAAAAAAA", "P1", "POOL1", "GEX", "BC001")
-                         + rows(script.FLEX, "BA_AAAAAAAA", "P1", "POOL1", "GEX", "BC002")
-                         + rows(script.FLEX, "BA_AAAAAAAA", "P1", "POOL1_ADT", "ADT", "AB001"))
-        self.assertEqual(row["samples"], "BA_AAAAAAAA=BC001|BC002")
+    def test_flex_ab_several_barcodes_paired_by_number(self):
+        (row,) = options(rows(script.FLEX, "BA_AAAAAAAA", "P1", "POOL1", "GEX", "BC002")
+                         + rows(script.FLEX, "BA_AAAAAAAA", "P1", "POOL1", "GEX", "BC001")
+                         + rows(script.FLEX, "BA_AAAAAAAA", "P1", "POOL1_ADT", "ADT", "AB001")
+                         + rows(script.FLEX, "BA_AAAAAAAA", "P1", "POOL1_ADT", "ADT", "AB002"))
+        self.assertEqual(row["samples"], "BA_AAAAAAAA=BC001+AB001|BC002+AB002")
+
+    def test_flex_barcodes_cell_ranger_would_refuse(self):
+        def flex(baid, prefix, lib, barcode):
+            return rows(script.FLEX, baid, "P1", prefix, lib, barcode)
+        gex_a = flex("BA_AAAAAAAA", "POOL1", "GEX", "BC001")
+        cases = [
+            # The manifest doesn't say which antibody barcode goes with which GEX one.
+            (gex_a + flex("BA_AAAAAAAA", "POOL1", "GEX", "BC002") + flex("BA_AAAAAAAA", "POOL1_ADT", "ADT", "AB001"),
+             "can't tell which antibody barcode"),
+            (gex_a + flex("BA_AAAAAAAA", "POOL1", "GEX", "BC002")
+             + flex("BA_AAAAAAAA", "POOL1_ADT", "ADT", "AB001") + flex("BA_AAAAAAAA", "POOL1_ADT", "ADT", "AB003"),
+             "can't tell which antibody barcode"),
+            # A sample without antibody staining in a Flex + antibody pool
+            (gex_a + flex("BA_AAAAAAAA", "POOL1_ADT", "ADT", "AB001") + flex("BA_BBBBBBBB", "POOL1", "GEX", "BC002"),
+             "has no antibody probe barcode"),
+            # Barcodes Cell Ranger doesn't accept, or on the wrong kind of row
+            (flex("BA_AAAAAAAA", "POOL1", "GEX", "BC001+AB001"), "must be one GEX probe barcode"),
+            (flex("BA_AAAAAAAA", "POOL1", "GEX", "BC 001"), "must be one GEX probe barcode"),
+            (flex("BA_AAAAAAAA", "POOL1", "GEX", "AB001"), "must be one GEX probe barcode"),
+            (gex_a + flex("BA_AAAAAAAA", "POOL1_ADT", "ADT", "BC009"), "must be an antibody barcode"),
+            # One barcode for two samples
+            (gex_a + flex("BA_BBBBBBBB", "POOL1", "GEX", "BC001"), "given for both"),
+            # Flex v2 barcodes can't be paired with antibody barcodes
+            (flex("BA_AAAAAAAA", "POOL1", "GEX", "A-A01") + flex("BA_AAAAAAAA", "POOL1_ADT", "ADT", "AB001"),
+             "can't pair Flex v2"),
+        ]
+        for manifest, text in cases:
+            with self.subTest(text=text), self.assertRaises(click.ClickException) as ctx:
+                options(manifest)
+            self.assertIn(text, ctx.exception.message)
+
+    def test_flex_v2_barcodes_without_antibody(self):
+        (row,) = options(rows(script.FLEX, "BA_AAAAAAAA", "P1", "POOL1", "GEX", "A-A01")
+                         + rows(script.FLEX, "BA_AAAAAAAA", "P1", "POOL1", "GEX", "A-A02"))
+        self.assertEqual(row["samples"], "BA_AAAAAAAA=A-A01|A-A02")
 
     def test_flex_topup_and_custom_probe_set(self):
         custom = f"{PROBES}_custom_v1.csv"

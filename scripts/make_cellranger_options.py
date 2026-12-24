@@ -8,7 +8,7 @@ libraries, samples and fastqs inputs filled in from the manifest:
   - libraries: one <type>:<FASTQ prefix>[=<Bioassay_ID>] per FASTQ prefix, with the
     type from experimental_strategy and library_type (gex, ab, vdj_t, vdj_b)
   - samples (Flex): one <Bioassay_ID>=<probe barcode>[|...] per Cell Ranger sample,
-    as BC001+AB001 pairs when every sample has one GEX and one antibody barcode
+    as BC001+AB001 pairs when the pool has an antibody library
   - fastqs: the pool's FASTQ file names
   - probe_set (Flex): the probe set CSV the pool's rows name in probe_set
   - task_label: the library_pool_id, which create_task_from_wf_cwl.py appends to
@@ -69,32 +69,86 @@ def fastq_prefix(file_name):
     return match.group(1)
 
 
+# 10x probe barcode IDs (Cell Ranger 11, multi config check_probe_barcode_id_grouping):
+# a Flex v1 GEX barcode BC001-style, a Flex v2 one A-A01-style, an antibody one AB001-style.
+GEX_BARCODE_RE = re.compile(r"^BC[0-9]{3}$")
+FLEX_V2_BARCODE_RE = re.compile(r"^[A-Z]-[A-Z][0-9]{2}$")
+AB_BARCODE_RE = re.compile(r"^AB[0-9]{3}$")
+
+
+def pair_barcodes(pool, baid, gex, ab):
+    """BC+AB pairs for one sample, from its GEX and antibody probe barcodes.
+
+    Cell Ranger pairs each GEX barcode with at most one antibody barcode. The
+    manifest stores one barcode per row, so a sample with several is paired by
+    number (BC002 with AB002); anything the manifest doesn't settle stops.
+    """
+    if not ab:
+        # Cell Ranger would give such a sample no antibody counts, but the app
+        # requires every barcode of a pool to be paired, or none.
+        raise click.ClickException(
+            f"Flex pool {pool}: {baid} has no antibody probe barcode, but the pool has an "
+            "antibody library; a sample without antibody staining isn't supported in a "
+            "Flex + antibody pool"
+        )
+    if len(gex) == 1 and len(ab) == 1:
+        return [f"{gex[0]}+{ab[0]}"]
+    by_number = {bc[2:]: bc for bc in ab}
+    if len(gex) != len(ab) or sorted(bc[2:] for bc in gex) != sorted(by_number):
+        raise click.ClickException(
+            f"Flex pool {pool}: can't tell which antibody barcode goes with which GEX barcode "
+            f"for {baid} (GEX {', '.join(gex)}; antibody {', '.join(ab)}); Cell Ranger needs "
+            "each GEX barcode paired with its own antibody barcode, and the manifest only "
+            "settles that for one of each, or for matching numbers (BC002 with AB002)"
+        )
+    return [f"{bc}+{by_number[bc[2:]]}" for bc in sorted(gex)]
+
+
 def flex_samples(pool, rows, has_ab):
-    """The samples input of a Flex pool: probe barcodes per Bioassay ID."""
+    """The samples input of a Flex pool: probe barcodes per Bioassay ID, paired
+    BC+AB when the pool has an antibody library. Stops on anything Cell Ranger
+    would refuse."""
     barcodes = defaultdict(lambda: {"gex": [], "ab": []})
+    owner = {}
     for row in rows:
-        barcode = row.get("probe_barcode_id", "").upper()
+        barcode = row.get("probe_barcode_id", "").strip().upper()
         if not barcode:
             raise click.ClickException(f"Flex pool {pool}: {row['file_name']} has no probe_barcode_id")
-        found = barcodes[row["Bioassay_ID"]][library_type(row)]
+        lib = library_type(row)
+        if lib == "ab" and not AB_BARCODE_RE.match(barcode):
+            raise click.ClickException(
+                f"Flex pool {pool}: {row['file_name']} is an antibody (ADT) row, so its "
+                f"probe_barcode_id must be an antibody barcode like AB001, not {barcode!r}"
+            )
+        if lib == "gex" and not (GEX_BARCODE_RE.match(barcode) or FLEX_V2_BARCODE_RE.match(barcode)):
+            raise click.ClickException(
+                f"Flex pool {pool}: {row['file_name']} is a GEX row, so its probe_barcode_id "
+                f"must be one GEX probe barcode like BC001 (or a Flex v2 ID like A-A01), not {barcode!r}"
+            )
+        if owner.setdefault(barcode, row["Bioassay_ID"]) != row["Bioassay_ID"]:
+            raise click.ClickException(
+                f"Flex pool {pool}: probe barcode {barcode} is given for both "
+                f"{owner[barcode]} and {row['Bioassay_ID']}"
+            )
+        found = barcodes[row["Bioassay_ID"]][lib]
         if barcode not in found:
             found.append(barcode)
     for baid, found in barcodes.items():
         if not found["gex"]:
             raise click.ClickException(f"Flex pool {pool}: {baid} has no GEX probe barcode")
-    # Pair each sample's GEX and antibody barcode only when that is unambiguous;
-    # otherwise list the GEX barcodes and let Cell Ranger pair them.
-    paired = has_ab and all(len(f["gex"]) == 1 and len(f["ab"]) == 1 for f in barcodes.values())
-    if has_ab and not paired:
-        click.echo(f"Flex pool {pool}: not every sample has one GEX and one antibody probe barcode, "
-                   "so the antibody barcodes are left out and Cell Ranger pairs them", err=True)
+    if has_ab and any(FLEX_V2_BARCODE_RE.match(bc) for f in barcodes.values() for bc in f["gex"]):
+        raise click.ClickException(
+            f"Flex pool {pool}: Cell Ranger 11 can't pair Flex v2 probe barcodes (like A-A01) "
+            "with antibody barcodes"
+        )
     samples = []
     for baid in sorted(barcodes):
         found = barcodes[baid]
-        if paired:
-            samples.append(f"{baid}={found['gex'][0]}+{found['ab'][0]}")
+        if has_ab:
+            items = pair_barcodes(pool, baid, found["gex"], found["ab"])
         else:
-            samples.append(f"{baid}={'|'.join(sorted(found['gex']))}")
+            items = sorted(found["gex"])
+        samples.append(f"{baid}={'|'.join(items)}")
     return samples
 
 
