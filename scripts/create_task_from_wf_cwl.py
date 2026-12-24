@@ -5,12 +5,17 @@ import csv
 import json
 import sys
 import datetime
+import re
 import warnings
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from helper_functions import helper_functions as hf
 
 CONTEXT_SETTINGS = dict(help_option_names=["-h", "--help"])
+# Options column that only names the task (e.g. a cellranger-cwl task's
+# library_pool_id); it is not a workflow input.
+TASK_LABEL_COLUMN = "task_label"
+BAID_RE = re.compile(r"BA_[A-Za-z0-9]{8}")
 TASK_API_WORKERS = 8
 
 
@@ -345,6 +350,7 @@ def create_task_script(profile, out, options_file, task_inputs_json):
         line_num = 0
         task_options = []
         app_index = None
+        label_index = None
         for line in f:
             if line_num == 0:
                 # parse header
@@ -363,12 +369,16 @@ def create_task_script(profile, out, options_file, task_inputs_json):
                     raise ValueError(
                         f"App not in options file header: {head_line}. Please add app column to options file."
                     )
+                if TASK_LABEL_COLUMN in task_options:
+                    label_index = task_options.index(TASK_LABEL_COLUMN)
+                    task_options.remove(TASK_LABEL_COLUMN)
             else:
                 # create new task reading inputs and converting to expected type
                 task_inputs = {}
                 input_line = line.rstrip("\r\n")
                 line_split = input_line.split("\t")
-                expected_columns = len(task_options) + 1
+                # the app column, and the task_label column if any, are not in task_options
+                expected_columns = len(task_options) + 1 + (label_index is not None)
                 if len(line_split) != expected_columns:
                     raise ValueError(
                         f"Options file row {line_num + 1} has {len(line_split)} "
@@ -409,6 +419,10 @@ def create_task_script(profile, out, options_file, task_inputs_json):
                 project = hf.parse_project(project_id)
                 # remove app from line_split
                 del line_split[app_index]
+                task_label = line_split.pop(label_index).strip() if label_index is not None else ""
+                # task_validator.py reads BAIDs from task names too.
+                if BAID_RE.search(task_label):
+                    raise ValueError(f"{TASK_LABEL_COLUMN} must not contain a Bioassay ID: {task_label!r}")
                 for option in task_options:
                     if option not in workflow_inputs:
                         print(
@@ -473,6 +487,8 @@ def create_task_script(profile, out, options_file, task_inputs_json):
                     task_name = f"{task_name}_{task_inputs["output_basename"]}"
                 else:
                     task_name = f"{task_name}_{line_num}"
+                if task_label:
+                    task_name = f"{task_name}_{task_label}"
 
                 task_specs.append(
                     {

@@ -152,7 +152,7 @@ Options:
 
 #### The Options File
 
-The options file is a tsv file with column names corresponding to workflow inputs. It also requires an "app" column which is the app id for the app found in Cavatica; app ids will be in the form "project_creator/project_name/app_name/revision #". If an input is found in the options file, the values in that column will be used when creating draft tasks and will override any default or suggested values for that input. For example, if a workflow has an input `reference_fasta`, the values listed in the `reference_fasta` column in the input file will be used and the default value in the workflow will not.
+The options file is a tsv file with column names corresponding to workflow inputs. It also requires an "app" column which is the app id for the app found in Cavatica; app ids will be in the form "project_creator/project_name/app_name/revision #". If an input is found in the options file, the values in that column will be used when creating draft tasks and will override any default or suggested values for that input. For example, if a workflow has an input `reference_fasta`, the values listed in the `reference_fasta` column in the input file will be used and the default value in the workflow will not. An optional `task_label` column is not a workflow input: its value is appended to the task name (`<app>_<date>_<output_basename>_<task_label>`) so tasks that share an `output_basename` can be told apart in CAVATICA. It must not contain a BAID, since `task_validator.py` reads BAIDs from task names.
 
 Example options file
 
@@ -185,15 +185,52 @@ python scripts/run_tasks.py \
   --output_basename aph17
 ```
 
+### Options files for cellranger-cwl
+
+`scripts/make_cellranger_options.py` writes the options TSV for cellranger-cwl's `cellranger_count` app from a data-modeling manifest, so its `libraries`, `samples` and `fastqs` inputs are not written by hand. It makes one row (one task) per `library_pool_id`, the GEM well or Flex pool Cell Ranger processes in one run, from the manifest's 10x single-cell rows (`scRNA-Seq`, `snRNA-Seq`, `CITE-Seq`, `scTCR-Seq`, `scBCR-Seq`, `10x Flex GEX`):
+
+- `libraries`: one `<type>:<FASTQ prefix>=<Bioassay_ID>` per FASTQ prefix, with the type from `experimental_strategy` and `library_type` (GEX → `gex`, ADT → `ab`, scTCR-Seq → `vdj_t`, scBCR-Seq → `vdj_b`); no Bioassay IDs in a Flex pool
+- `samples` (Flex): one `<Bioassay_ID>=<probe barcode>[|...]` per Bioassay. In a pool with an antibody library, each GEX barcode is paired with its antibody barcode (`BC001+AB001`); a sample with several of each is paired by number (`BC001+AB001|BC002+AB002`)
+- `fastqs`: the pool's FASTQ file names
+- `task_label`: the `library_pool_id`, so each task is named `cellranger-count_<date>_<itt-id>_<library_pool_id>` (see above)
+- `probe_set` (Flex): the probe set CSV named in the pool's `probe_set` column, as a CAVATICA file name (`.csv` is added when the value has no `.csv`, `.csv.gz` or `.csv.zst` extension), so a 10x probe set with custom probes added only needs its file uploaded to the project and named in the manifest
+- the other references the pool needs, from the options below
+
+```bash
+python scripts/make_cellranger_options.py \
+  --manifest https://raw.githubusercontent.com/<org>/<repo>/main/<itt-id>_IDs_assigned.tsv \
+  --app <division>/<project>/cellranger-count/<revision> \
+  --output-basename <itt-id> \
+  --transcriptome refdata-gex-GRCh38-2024-A \
+  --out params/<itt-id>_cellranger_options.tsv
+```
+
+`--feature-reference` and `--vdj-reference` are needed for pools with antibody or V(D)J libraries, and `--pool` limits the output to some `library_pool_id`s. Rows whose `file_format` is not FASTQ are left out. Local manifests require `--demo`.
+
+It stops, before any task is created, on a pool the app would refuse:
+- a pool that mixes Flex with other strategies, or a Flex pool with V(D)J libraries
+- a FASTQ prefix with two library types or Bioassay IDs, or more than one Bioassay ID for one library type of a GEM well
+- GEX and antibody libraries with different Bioassay IDs (both rows should be `CITE-Seq`), a V(D)J library with the GEX Bioassay ID, or TCR and BCR sharing one
+- an antibody library without a GEX library
+- Flex FASTQ prefixes of one library type that hold different samples (likely two pools sharing a `library_pool_id`), a Flex row without `probe_barcode_id`, or a pool whose rows name no or several probe sets
+- Flex probe barcodes Cell Ranger 11 would refuse: a GEX row whose barcode isn't one GEX probe barcode (`BC001`, or a Flex v2 ID like `A-A01`), an antibody row whose barcode isn't `AB001`-style, one barcode for two samples, Flex v2 barcodes with an antibody library, or antibody barcodes the manifest doesn't pair unambiguously (a sample with no antibody barcode in an antibody pool, unequal numbers of GEX and antibody barcodes, or several with numbers that don't match)
+- a reference a pool needs that is not given
+
+Several samples in one GEM well (cell hashing, pooled donors) are not supported by the app; such a pool stops with "listed as both".
+
+Commit the options TSV to `main` of the repository that holds the project's task inputs before validating: `task_validator.py` reads it from its GitHub main-branch URL.
+
 ## Validating created tasks against a manifest
 
-Run `scripts/task_validator.py` after running `scripts/create_task_from_wf_cwl.py` and before launching the draft tasks. It compares BAIDs across the full cohort manifest, the workflow options file, and the created task names. Include the bioassay's BAID in `output_basename` when preparing task inputs so it appears in the task name.
+Run `scripts/task_validator.py` after running `scripts/create_task_from_wf_cwl.py` and before launching the draft tasks. It compares BAIDs across the full cohort manifest, the workflow options file, and the created task names. Include the bioassay's BAID in `output_basename` when preparing task inputs so it appears in the task name, or give them in `samples` or `libraries` inputs (see below).
 
 Pass the task ID file written by the creation script to `--task_file`. For example, if tasks were created with `--out cohort`, use `cohort_task_ids.txt`. Use the same credentials profile used to create the tasks.
 
 By default, all tasks must have `DRAFT` status and both the manifest and options file must be HTTPS `raw.githubusercontent.com` URLs pointing to files on the `main` branch. All GitHub file inputs require `main`, including in demo mode. The manifest must contain a `Bioassay_ID` or `BAID` column. Repeated manifest BAIDs are counted once because one bioassay can have multiple input files.
 
-Pass the raw GitHub URL for the options CSV/TSV used to create the tasks to the required `--options_file` parameter. The validator extracts complete BAIDs from `output_basename` using the same regex as task names. Prefixes, suffixes, and multiple BAIDs are supported, such as `rerun_BA_12345678_corrected` or `paired_BA_12345678_BA_ABCDEFGH`. Every basename must contain at least one BAID, and each options row requires a separate task with exactly the same set of BAIDs; their order does not matter. All extracted BAIDs must belong to the manifest. The manifest's `Bioassay_ID` or `BAID` values must still be individual BAIDs. Local options files require `--demo`, just like local manifests.
+Pass the raw GitHub URL for the options CSV/TSV used to create the tasks to the required `--options_file` parameter. The validator extracts complete BAIDs from `output_basename` using the same regex as task names. Prefixes, suffixes, and multiple BAIDs are supported, such as `rerun_BA_12345678_corrected` or `paired_BA_12345678_BA_ABCDEFGH`. Every basename must contain at least one BAID, and each options row requires a separate task with exactly the same set of BAIDs; their order does not matter. All extracted BAIDs must belong to the manifest.
+
+Workflows that process several bioassays in one task can list them in `samples` or `libraries` inputs instead, for example cellranger-cwl's `cellranger_count`, whose `output_basename` is the data-modeling project ID: a Flex pool (`samples`, e.g. `BA_12345678=BC001,BA_ABCDEFGH=BC002`) or a GEX, CITE-seq or V(D)J run (`libraries`, e.g. `gex:W1_GEX=BA_12345678,vdj_t:W1_TCR=BA_ABCDEFGH`). When the options file has `samples` or `libraries` columns, a row's BAID set is every BAID in its `output_basename` and those columns, so `output_basename` need not contain one (e.g. `itt-1001`). A task's BAID set is likewise read from its name plus those of its `samples` and `libraries` inputs that the options file has as columns (so other workflows are checked exactly as before), so the validator also catches a task whose inputs list different bioassays than its options row. The manifest's `Bioassay_ID` or `BAID` values must still be individual BAIDs. Local options files require `--demo`, just like local manifests.
 
 For paired workflows, two tumors can share the same normal across separate options rows and tasks. Each task must contain its row's complete pair; a normal appearing in another task does not satisfy a missing normal in this task. Repeated options rows with the same BAID set require one distinct task each and produce a duplicate-row warning when matched.
 
@@ -273,6 +310,8 @@ Options:
 ## Adding metadata from manifest file
 
 To add metadata to a file or list of files from a manifest, you will need a manifest file based on the templates found in the [manifest template repo](https://github.com/childrens-bti/manifest-template), the Cavatica project with files to add metadata to, and optionally a list of task ids that generated those files. The script will generate a metadata manifest that then must be manually uploaded to Cavatica to update the metadata.
+
+The script attaches one manifest row to each file by its Bioassay ID, so after dropping file-level columns (file name, size, hash, lane, read pair, etc.) each `Bioassay_ID` must have one row; otherwise it stops and writes the conflicting rows to `Bioassay_ID_multiple_rows.tsv`. For 10x single-cell strategies (`CITE-Seq`, `10x Flex GEX`, `scRNA-Seq`, `snRNA-Seq`, `scTCR-Seq`, `scBCR-Seq`), one Bioassay can have several libraries or probe barcodes - a CITE-seq GEX and ADT library, a Flex sample with several probe barcodes or with GEX and antibody, a library and its top-ups (and, in older manifests, a V(D)J library entered once per chain). For these, library-level columns (`library_type`, `feature_type`, `chain_type`, `probe_barcode_id`, `library_selection`, `library_strand`, `library_construction`, `total_reads`, and the UMI, cell barcode and cDNA read structure columns) are merged into one row as their distinct values joined with `;` (e.g. `library_type` `ADT;GEX`). `target_cell_number` and `cell_entity`, which a submitter may fill on only some of a Bioassay's rows, take the Bioassay's value where blank; two different values still stop the script, as does any other difference. Empty cells and `NA` (how data-modeling writes missing values) both count as blank, so merged values leave them out. A merged `probe_barcode_id` (e.g. `AB001;BC001`) lists a Flex sample's barcodes but not which GEX and antibody barcodes were paired; that pairing is in the run's `config.csv` (`[samples]` section), which is published with the task but carries no Bioassay ID, so it gets no metadata.
 
 ### Steps to Add Metadata
 1. Optionally create a file with task ids.
