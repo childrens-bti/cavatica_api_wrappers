@@ -109,20 +109,37 @@ def read_manifest_baids(manifest, demo=False):
     return set().union(*rows)
 
 
-def read_options_rows(options_file, demo=False):
-    """Count complete BAID sets from each options row's output_basename and BAID inputs."""
-    return Counter(read_baid_rows(
-        load_input(options_file, demo=demo, option="--options_file"),
-        {"output_basename"}, "Options file", extract=True,
+def read_options(options_file, demo=False):
+    """Count complete BAID sets from each options row's output_basename and BAID
+    inputs, and return them with the BAID_INPUTS the options file has as columns."""
+    content = load_input(options_file, demo=demo, option="--options_file")
+    header = content.splitlines()[0] if content else ""
+    columns = {
+        column.strip().casefold()
+        for column in header.split("\t" if "\t" in header else ",")
+    }
+    rows = Counter(read_baid_rows(
+        content, {"output_basename"}, "Options file", extract=True,
         extra_columns=set(BAID_INPUTS),
     ))
+    return rows, tuple(name for name in BAID_INPUTS if name in columns)
 
 
-def task_input_baids(task):
-    """BAIDs in a task's BAID_INPUTS (strings or lists of strings)."""
+def read_options_rows(options_file, demo=False):
+    """Count complete BAID sets from each options row's output_basename and BAID inputs."""
+    return read_options(options_file, demo=demo)[0]
+
+
+def task_input_baids(task, names=BAID_INPUTS):
+    """BAIDs in a task's inputs named in names (strings or lists of strings).
+
+    Only inputs the options file has as columns are read, so a workflow whose
+    options file identifies tasks by output_basename alone is checked as before,
+    even if its app has an input with one of these names.
+    """
     inputs = getattr(task, "inputs", None) or {}
     baids = set()
-    for name in BAID_INPUTS:
+    for name in names:
         try:
             value = inputs[name]
         except (KeyError, IndexError, TypeError):
@@ -172,7 +189,7 @@ def task_validator(profile, task_file, manifest, options_file, demo):
     """
     try:
         manifest_baids = read_manifest_baids(manifest, demo=demo)
-        expected_rows = read_options_rows(options_file, demo=demo)
+        expected_rows, input_names = read_options(options_file, demo=demo)
         expected_baids = set().union(*expected_rows)
         with open(task_file, encoding="utf-8-sig") as handle:
             task_counts = Counter(line.strip() for line in handle if line.strip())
@@ -212,7 +229,7 @@ def task_validator(profile, task_file, manifest, options_file, demo):
                 f"Task is not DRAFT (status: {status}): {task_id}\t{name}"
             )
         try:
-            input_baids = task_input_baids(task)
+            input_baids = task_input_baids(task, input_names)
         except Exception as exc:
             runtime_errors.append(f"Unable to read inputs of task {task_id}: {exc}")
             continue

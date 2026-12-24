@@ -327,6 +327,26 @@ class TestTaskValidator(unittest.TestCase):
         self.assertIn(f"Missing BAID (options sample has no retrieved task): {BAID_B}", result.output)
         self.assertIn("Task does not match an options row", result.output)
 
+    def test_baid_inputs_are_ignored_when_the_options_file_lacks_those_columns(self):
+        # Another workflow: BAIDs only in output_basename, but its app also has a
+        # libraries input that happens to hold a BAID. Checked as before #293.
+        result, _, _, _ = self.invoke(
+            f"Bioassay_ID\n{BAID_A}\n{BAID_B}\n",
+            {"a": input_task(BAID_A, libraries=[f"gex:OTHER={BAID_B}"])},
+            options=f"output_basename\n{BAID_A}\n",
+        )
+        self.assertEqual(result.exit_code, 0, result.output)
+        self.assertNotIn(BAID_B, result.output)
+
+    def test_only_the_options_files_baid_columns_are_read_from_tasks(self):
+        # The options file has libraries but not samples, so a samples input is ignored.
+        result, _, _, _ = self.invoke(
+            f"Bioassay_ID\n{BAID_A}\n{BAID_B}\n",
+            {"a": input_task("itt-1001", libraries=[f"gex:LIB1={BAID_A}"], samples=[f"{BAID_B}=BC001"])},
+            options=f"output_basename\tlibraries\nitt-1001\tgex:LIB1={BAID_A}\n",
+        )
+        self.assertEqual(result.exit_code, 0, result.output)
+
     def test_pool_task_without_baid_inputs_fails(self):
         pool = "FLEX_POOL_01"
         result, _, _, _ = self.invoke(
