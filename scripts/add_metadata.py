@@ -78,6 +78,14 @@ RUN_COLS = [
     "local_dir_path",
     "aws_s3_path",
 ]
+# Sample-level columns that should be the same on all of a single-cell
+# Bioassay's rows, but are optional, so a submitter may fill them on only some
+# (e.g. the GEX row, not the ADT or top-up rows). Blanks take the Bioassay's
+# value; two different values are a data-entry conflict and still stop.
+FILL_COLS = [
+    "target_cell_number",
+    "cell_entity",
+]
 
 
 def merge_values(values):
@@ -88,25 +96,36 @@ def merge_values(values):
     return ";".join(sorted({str(v) for v in distinct if str(v) != ""}))
 
 
+def fill_blanks(values):
+    """Blank values take the one non-blank value of the group; a conflict is left as is."""
+    filled = {str(v) for v in values if str(v) != ""}
+    return values.replace("", filled.pop()) if len(filled) == 1 else values
+
+
 def prepare_manifest(man_df):
     """
     One metadata row per Bioassay_ID.
 
     Drops file-level columns and duplicate rows. For single-cell strategies
     (MULTI_LIBRARY_STRATEGIES) the LIBRARY_COLS and RUN_COLS of a Bioassay's rows are merged
-    (e.g. library_type "ADT;GEX"). Raises ValueError, writing the rows to
-    Bioassay_ID_multiple_rows.tsv, if any Bioassay_ID still has several rows.
+    (e.g. library_type "ADT;GEX"), and blank FILL_COLS take the Bioassay's value. Raises
+    ValueError, writing the rows to Bioassay_ID_multiple_rows.tsv, if any Bioassay_ID still
+    has several rows (e.g. two different target_cell_number values).
     """
     man_df = man_df.drop(UNNEEDED_COLS, errors="ignore", axis=1).drop_duplicates()
 
     if "experimental_strategy" in man_df.columns:
         multi = man_df["experimental_strategy"].isin(MULTI_LIBRARY_STRATEGIES)
         merge_cols = [c for c in LIBRARY_COLS + RUN_COLS if c in man_df.columns]
-        if multi.any() and merge_cols:
+        fill_cols = [c for c in FILL_COLS if c in man_df.columns]
+        if multi.any() and (merge_cols or fill_cols):
             sc = man_df[multi].copy()
-            merged = sc.groupby("Bioassay_ID", sort=False)[merge_cols].agg(merge_values)
-            for col in merge_cols:
-                sc[col] = sc["Bioassay_ID"].map(merged[col])
+            if merge_cols:
+                merged = sc.groupby("Bioassay_ID", sort=False)[merge_cols].agg(merge_values)
+                for col in merge_cols:
+                    sc[col] = sc["Bioassay_ID"].map(merged[col])
+            for col in fill_cols:
+                sc[col] = sc.groupby("Bioassay_ID", sort=False)[col].transform(fill_blanks)
             man_df = pd.concat([man_df[~multi], sc]).drop_duplicates()
 
     # check manifest for Bioassay_IDs with multiple rows

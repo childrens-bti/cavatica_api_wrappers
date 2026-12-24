@@ -86,6 +86,35 @@ class TestPrepareManifest(unittest.TestCase):
         )
         self.assertEqual(self.row(df, "BA_TCR00001")["chain_type"], "TCRa;TCRb")
 
+    def sample_columns(self, *rows):
+        header = HEADER + ("target_cell_number", "cell_entity")
+        return script.prepare_manifest(manifest(tsv(header, *rows)))
+
+    def test_blank_target_cell_number_and_cell_entity_take_the_bioassay_value(self):
+        # Filled on the GEX row only; the ADT row leaves them blank.
+        df = self.sample_columns(
+            ("BA_CITE0001", "P_1", "CITE-Seq", "GEX", "gex", "", "", "", "W1_GEX_R1.fastq.gz", 10000, "Whole Cell"),
+            ("BA_CITE0001", "P_1", "CITE-Seq", "ADT", "ab", "", "", "", "W1_ADT_R1.fastq.gz", "", ""),
+        )
+        row = self.row(df, "BA_CITE0001")
+        self.assertEqual(str(row["target_cell_number"]), "10000")
+        self.assertEqual(row["cell_entity"], "Whole Cell")
+
+    def test_conflicting_target_cell_number_still_fails(self):
+        with self.assertRaisesRegex(ValueError, "BA_CITE0001"):
+            self.sample_columns(
+                ("BA_CITE0001", "P_1", "CITE-Seq", "GEX", "gex", "", "", "", "W1_GEX_R1.fastq.gz", 10000, ""),
+                ("BA_CITE0001", "P_1", "CITE-Seq", "ADT", "ab", "", "", "", "W1_ADT_R1.fastq.gz", 5000, ""),
+            )
+        self.assertTrue(Path("Bioassay_ID_multiple_rows.tsv").exists())
+
+    def test_blank_sample_columns_are_not_filled_across_bioassays(self):
+        df = self.sample_columns(
+            ("BA_GEX00001", "P_1", "scRNA-Seq", "GEX", "gex", "", "", "", "A_R1.fastq.gz", 10000, ""),
+            ("BA_GEX00002", "P_2", "scRNA-Seq", "GEX", "gex", "", "", "", "B_R1.fastq.gz", "", ""),
+        )
+        self.assertEqual(str(self.row(df, "BA_GEX00002")["target_cell_number"]), "")
+
     def test_top_up_from_another_sequencing_run_merges(self):
         # A GEX top-up and an ADT library sequenced in other batches and delivered
         # to other folders are still one Bioassay.
