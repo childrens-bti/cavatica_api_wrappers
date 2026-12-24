@@ -115,6 +115,28 @@ class TestPrepareManifest(unittest.TestCase):
         )
         self.assertEqual(str(self.row(df, "BA_GEX00002")["target_cell_number"]), "")
 
+    def test_na_from_data_modeling_counts_as_blank(self):
+        # data-modeling writes missing values as NA (readr::write_tsv).
+        df = self.sample_columns(
+            ("BA_CITE0001", "P_1", "CITE-Seq", "GEX", "gex", "", "", "", "W1_GEX_R1.fastq.gz", 10000, "Whole Cell"),
+            ("BA_CITE0001", "P_1", "CITE-Seq", "ADT", "ab", "NA", "NA", "NA", "W1_ADT_R1.fastq.gz", "NA", "NA"),
+        )
+        row = self.row(df, "BA_CITE0001")
+        self.assertEqual(str(row["target_cell_number"]), "10000")
+        self.assertEqual(row["cell_entity"], "Whole Cell")
+        self.assertEqual(row["library_type"], "ADT;GEX")
+
+    def test_na_merged_columns_drop_na(self):
+        header = HEADER + ("sequencing_batch",)
+        df = script.prepare_manifest(manifest(tsv(
+            header,
+            ("BA_CITE0001", "P_1", "CITE-Seq", "GEX", "gex", "NA", "NA", "NA", "W1_GEX_R1.fastq.gz", "B1"),
+            ("BA_CITE0001", "P_1", "CITE-Seq", "ADT", "ab", "NA", "NA", "NA", "W1_ADT_R1.fastq.gz", "NA"),
+        )))
+        row = self.row(df, "BA_CITE0001")
+        self.assertEqual(row["sequencing_batch"], "B1")
+        self.assertEqual(row["chain_type"], "NA")
+
     def test_top_up_from_another_sequencing_run_merges(self):
         # A GEX top-up and an ADT library sequenced in other batches and delivered
         # to other folders are still one Bioassay.

@@ -88,18 +88,28 @@ FILL_COLS = [
 ]
 
 
+def is_blank(value):
+    """Empty, or data-modeling's NA (readr::write_tsv writes missing values as NA)."""
+    return str(value).strip().upper() in ("", "NA")
+
+
 def merge_values(values):
-    """The value if all rows agree, else the distinct non-empty values joined with ';' (sorted)."""
-    distinct = values.drop_duplicates()
-    if len(distinct) == 1:
-        return distinct.iloc[0]
-    return ";".join(sorted({str(v) for v in distinct if str(v) != ""}))
+    """The one non-blank value if the rows agree, else the distinct non-blank values
+    joined with ';' (sorted); the first value if all are blank."""
+    filled = [v for v in values if not is_blank(v)]
+    distinct = sorted({str(v) for v in filled})
+    if not distinct:
+        return values.iloc[0]
+    return filled[0] if len(distinct) == 1 else ";".join(distinct)
 
 
 def fill_blanks(values):
     """Blank values take the one non-blank value of the group; a conflict is left as is."""
-    filled = {str(v) for v in values if str(v) != ""}
-    return values.replace("", filled.pop()) if len(filled) == 1 else values
+    filled = {str(v) for v in values if not is_blank(v)}
+    if len(filled) != 1:
+        return values
+    value = filled.pop()
+    return values.map(lambda v: value if is_blank(v) else v)
 
 
 def prepare_manifest(man_df):
